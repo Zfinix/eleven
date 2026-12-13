@@ -27,7 +27,7 @@ fi
 export PATH="$work/venv/bin:$PATH"
 
 cd "$work/rizin-$version"
-[ -d build-shared ] || meson setup build-shared --prefix="$install" --buildtype=release -Dportable=true -Dlocal=enabled \
+[ -d build-shared ] || meson setup build-shared --prefix="$install" --libdir=lib --buildtype=release -Dportable=true -Dlocal=enabled \
   -Ddefault_library=shared -Duse_sys_capstone=disabled -Denable_tests=false -Denable_rz_test=false
 ninja -C build-shared
 rm -rf "$install"
