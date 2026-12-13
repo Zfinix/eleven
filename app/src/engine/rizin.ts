@@ -7,6 +7,7 @@ import { currentSettings, pathSetting } from "../settings/store";
 import type { Caller, Fn, HexRow, Refs, TableRow } from "../workbench/model";
 import type { CodeType } from "./codeTypes";
 import { demangleNames } from "./demangle";
+import { decompilerSetup, shipsDecompiler } from "./rzGhidra";
 import { hexRowsOf } from "./hexRows";
 import { start, stop } from "../lib/process";
 
@@ -20,11 +21,13 @@ export function radare2Program(): string {
 
 export type PipeTool = "rizin" | "radare2";
 
-/** The program a session runs: the one picked in Settings, else Cutter's rizin when Cutter is installed, since it carries rz-ghidra. */
+/** The program a session runs: the one picked in Settings, else Eleven's own when it carries rz-ghidra, else Cutter's, else any rizin. */
 function launchOf(tool: PipeTool): BundledRizin {
   if (tool === "radare2") return { program: radare2Program(), env: {}, setup: [] };
-  if (currentSettings().rizinPath) return { program: currentSettings().rizinPath, env: {}, setup: [] };
-  return cutterRizin() ?? { program: rizinProgram(), env: {}, setup: [] };
+  const program = rizinProgram();
+  const own = { program, env: {}, setup: decompilerSetup(program) };
+  if (currentSettings().rizinPath || shipsDecompiler(program)) return own;
+  return cutterRizin() ?? own;
 }
 
 /** radare2 when it's the engine in use. Otherwise rizin, which also gives Ghidra its quick first look. */

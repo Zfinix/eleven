@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { activeEngine, activeProvider, ENGINES, enabledEngines, isEnabled, setEnabled } from "../src/analysis/engines";
+import { activeEngine, activeProvider, chooseEngine, ENGINES, enabledEngines, isEnabled, rizinDecompiles, rizinInstalled, setEnabled } from "../src/analysis/engines";
 
 /** Start from a known, empty set so real installs (Hopper on this Mac) don't leak into assertions. */
 beforeEach(() => {
@@ -28,22 +28,37 @@ test("engines: the active engine must be on, ready, and installed", () => {
   expect(activeEngine()).toBeNull();
   expect(activeProvider()).toBeNull();
 
-  process.env.GHIDRA_INSTALL_DIR = process.env.ELEVEN_SUPPORT as string;
+  process.env.GHIDRA_INSTALL_DIR = process.env.ELEVEN_SUPPORT ?? "";
   expect(activeEngine()?.id).toBe("ghidra");
   expect(activeProvider()).toBe("ghidra");
 });
 
 test("engines: an experimental engine never becomes the active provider", () => {
-  process.env.GHIDRA_INSTALL_DIR = process.env.ELEVEN_SUPPORT as string;
+  process.env.GHIDRA_INSTALL_DIR = process.env.ELEVEN_SUPPORT ?? "";
   setEnabled("r2ghidra", true);
   expect(activeProvider()).toBeNull();
 });
 
 test("engines: turning everything off leaves no engine", () => {
-  process.env.GHIDRA_INSTALL_DIR = process.env.ELEVEN_SUPPORT as string;
+  process.env.GHIDRA_INSTALL_DIR = process.env.ELEVEN_SUPPORT ?? "";
   setEnabled("ghidra", true);
   expect(activeProvider()).toBe("ghidra");
   setEnabled("ghidra", false);
   expect(activeEngine()).toBeNull();
   expect(activeProvider()).toBeNull();
+});
+
+test("engines: with nothing picked, rizin leads when it can decompile without Java, else Ghidra", () => {
+  process.env.GHIDRA_INSTALL_DIR = process.env.ELEVEN_SUPPORT ?? "";
+  setEnabled("ghidra", true);
+  setEnabled("rizin", true);
+  const native = rizinInstalled() && rizinDecompiles();
+  expect(activeEngine()?.id).toBe(native ? "rizin" : "ghidra");
+});
+
+test("engines: an engine you picked wins over the no-Java default", () => {
+  process.env.GHIDRA_INSTALL_DIR = process.env.ELEVEN_SUPPORT ?? "";
+  setEnabled("rizin", true);
+  chooseEngine("ghidra");
+  expect(activeEngine()?.id).toBe("ghidra");
 });
