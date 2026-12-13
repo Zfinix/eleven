@@ -27,7 +27,7 @@ else
   echo "warning: no REA checkout at $rea_src; the app will look for rea on PATH" >&2
 fi
 
-# Rizin, portable and static, so files open with no install.
+# Rizin with rz-ghidra, portable, so files open and decompile with no install and no JVM.
 rizin_build="${ELEVEN_RIZIN_BUILD:-$app_dir/build/rizin}"
 [ -x "$rizin_build/bin/rizin" ] || "$app_dir/script/build-rizin" > /dev/null
 cp -R "$rizin_build" "$out/Contents/Resources/rizin"
