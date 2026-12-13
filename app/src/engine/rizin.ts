@@ -6,6 +6,8 @@ import { type BundledRizin, cutterRizin } from "./cutter";
 import { currentSettings, pathSetting } from "../settings/store";
 import type { Caller, Fn, HexRow, Refs, TableRow } from "../workbench/model";
 import type { CodeType } from "./codeTypes";
+import { demangleNames } from "./demangle";
+import { decompilerSetup, shipsDecompiler } from "./rzGhidra";
 import { hexRowsOf } from "./hexRows";
 import { start, stop } from "../lib/process";
 
@@ -19,11 +21,13 @@ export function radare2Program(): string {
 
 export type PipeTool = "rizin" | "radare2";
 
-/** The program a session runs: the one picked in Settings, else Cutter's rizin when Cutter is installed, since it carries rz-ghidra. */
+/** The program a session runs: the one picked in Settings, else Eleven's own when it carries rz-ghidra, else Cutter's, else any rizin. */
 function launchOf(tool: PipeTool): BundledRizin {
   if (tool === "radare2") return { program: radare2Program(), env: {}, setup: [] };
-  if (currentSettings().rizinPath) return { program: currentSettings().rizinPath, env: {}, setup: [] };
-  return cutterRizin() ?? { program: rizinProgram(), env: {}, setup: [] };
+  const program = rizinProgram();
+  const own = { program, env: {}, setup: decompilerSetup(program) };
+  if (currentSettings().rizinPath || shipsDecompiler(program)) return own;
+  return cutterRizin() ?? own;
 }
 
 /** radare2 when it's the engine in use. Otherwise rizin, which also gives Ghidra its quick first look. */
@@ -52,7 +56,7 @@ class RizinSession {
   constructor(tool: PipeTool, path: string) {
     const launch = launchOf(tool);
     this.setup = launch.setup;
-    this.proc = start(launch.program, ["-q0", "-e", "scr.color=0", path], { env: { ...process.env, ...launch.env } });
+    this.proc = start(launch.program, ["-q0", "-e", "scr.color=0", "-e", "bin.demangle=false", path], { env: { ...process.env, ...launch.env } });
     this.proc.stderr.resume();
     this.proc.stdout.setEncoding("utf8");
     this.proc.stdout.on("data", (chunk: string) => this.receive(chunk));
@@ -168,13 +172,18 @@ function functionStart(item: Readonly<Record<string, unknown>>): number | null {
 
 /** Every function rizin finds. Imports and thunks are marked so the UI dims them. */
 export async function rizinFunctions(path: string): Promise<readonly Fn[]> {
-  return array(await json(path, "aflj")).flatMap((item) => {
+  const fns = array(await json(path, "aflj")).flatMap((item): Fn[] => {
     const at = isRecord(item) ? functionStart(item) : null;
     if (!isRecord(item) || at === null || typeof item.name !== "string") return [];
     const kind = /^(sym\.imp|reloc|fcn\.imp)/.test(item.name) ? "thunk" : "function";
     return [{ addr: hex(at), name: item.name, kind }];
   });
+  const prefixes = fns.map((fn) => SYMBOL_PREFIX.exec(fn.name)?.[0] ?? "");
+  const readable = await demangleNames(fns.map((fn, ix) => fn.name.slice(prefixes[ix]?.length ?? 0)));
+  return fns.map((fn, ix) => ({ ...fn, name: `${prefixes[ix] ?? ""}${readable[ix] ?? ""}` }));
 }
+
+const SYMBOL_PREFIX = /^(sym\.imp\.|sym\.|reloc\.|fcn\.imp\.)/;
 
 export async function rizinStrings(path: string): Promise<readonly TableRow[]> {
   return array(await json(path, "izzj")).flatMap((item) => {

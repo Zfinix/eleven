@@ -3,9 +3,11 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
 import { binjaInstalled } from "../engine/binja";
+import { cutterRizin } from "../engine/cutter";
 import { idaRegistration } from "../engine/ida";
+import { rizinHasDecompiler } from "../engine/rzGhidra";
 import { supportPath } from "../lib/support";
-import { currentSettings } from "../settings/store";
+import { currentSettings, pathSetting } from "../settings/store";
 
 export type ProviderId = "ghidra" | "hopper" | "ida";
 
@@ -136,12 +138,21 @@ export function onEngineChange(listener: () => void): () => void {
   };
 }
 
-/** The engine Eleven reads with right now: the one you chose if it's usable, else the first turned-on, ready, installed one. */
+/** The engine Eleven reads with right now: the one you chose if it's usable, else rizin when it can decompile with no JVM, else the first turned-on, ready, installed one. */
 export function activeEngine(): Engine | null {
   const on = enabledEngines();
   const usable = (e: Engine): boolean => e.status === "ready" && e.installed() && on.has(e.id);
   const chosen = ENGINES.find((e) => e.id === preferredEngine());
-  return chosen && usable(chosen) ? chosen : (ENGINES.find(usable) ?? null);
+  if (chosen && usable(chosen)) return chosen;
+  const native = ENGINES.find((e) => e.id === "rizin");
+  if (native && usable(native) && rizinDecompiles()) return native;
+  return ENGINES.find(usable) ?? null;
+}
+
+/** Whether the rizin Eleven runs has rz-ghidra, so it shows Ghidra's pseudocode without Java: Eleven.app's own, Cutter's, or a plugin beside your rizin. */
+export function rizinDecompiles(): boolean {
+  if (rizinHasDecompiler(pathSetting("rizinPath", "ELEVEN_RIZIN") ?? "rizin")) return true;
+  return !currentSettings().rizinPath && cutterRizin() !== null;
 }
 
 export function activeProvider(): ProviderId | null {

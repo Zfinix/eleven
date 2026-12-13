@@ -1,29 +1,72 @@
 #!/usr/bin/env bash
-# Builds a portable, self-contained Rizin (static, paths relative to the binary)
-# into build/rizin, so Eleven.app can ship it and nobody installs Rizin by hand.
+# Builds a portable Rizin (paths relative to the binary) with rz-ghidra, Ghidra's
+# C++ decompiler, into build/rizin, so Eleven.app shows pseudocode with no JVM.
+# Shared libraries, because a static rizin can't load plugins.
 set -euo pipefail
 
 app_dir="$(cd "$(dirname "$0")/.." && pwd)"
 version="${RIZIN_VERSION:-v0.9.1}"
-work="$app_dir/build/rizin-src"
-out="$app_dir/build/rizin"
+ghidra_version="${RZ_GHIDRA_VERSION:-v0.9.0}"
+work="${ELEVEN_RIZIN_WORK:-$app_dir/build/rizin-src}"
+out="${1:-$app_dir/build/rizin}"
+install="$work/install"
 
 mkdir -p "$work"
 if [ ! -d "$work/rizin-$version" ]; then
   curl -fsSL "https://github.com/rizinorg/rizin/releases/download/$version/rizin-src-$version.tar.xz" | tar -xJ -C "$work"
+fi
+if [ ! -d "$work/rz-ghidra-$ghidra_version" ]; then
+  mkdir -p "$work/rz-ghidra-$ghidra_version"
+  curl -fsSL "https://github.com/rizinorg/rz-ghidra/releases/download/$ghidra_version/rz-ghidra-src-$ghidra_version.tar.gz" \
+    | tar -xz -C "$work/rz-ghidra-$ghidra_version" --strip-components 1
 fi
 if [ ! -x "$work/venv/bin/meson" ]; then
   python3 -m venv "$work/venv"
   "$work/venv/bin/pip" -q install meson ninja
 fi
 export PATH="$work/venv/bin:$PATH"
+
 cd "$work/rizin-$version"
-[ -d build ] || meson setup build --prefix=/ --buildtype=release -Dportable=true -Dlocal=enabled \
-  -Dstatic_runtime=true -Ddefault_library=static -Duse_sys_capstone=disabled -Denable_tests=false -Denable_rz_test=false
+[ -d build-shared ] || meson setup build-shared --prefix="$install" --libdir=lib --buildtype=release -Dportable=true -Dlocal=enabled \
+  -Ddefault_library=shared -Duse_sys_capstone=disabled -Denable_tests=false -Denable_rz_test=false
+ninja -C build-shared
+rm -rf "$install"
+ninja -C build-shared install > /dev/null
+
+cd "$work/rz-ghidra-$ghidra_version"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$install" -DCMAKE_INSTALL_PREFIX="$install" \
+  -DRIZIN_INSTALL_PLUGDIR="$install/lib/rizin/plugins" -DBUILD_SLEIGH_PLUGIN=ON -DBUILD_SLASPECS=ON > /dev/null
 ninja -C build
-rm -rf "$work/install" "$out"
-DESTDIR="$work/install" ninja -C build install > /dev/null
-mkdir -p "$out/bin" "$out/share"
-cp "$work/install/bin/rizin" "$out/bin/rizin"
-cp -R "$work/install/share/rizin" "$out/share/rizin"
+ninja -C build install > /dev/null
+
+rm -rf "$out"
+mkdir -p "$out/bin" "$out/lib" "$out/share"
+cp "$install/bin/rizin" "$out/bin/rizin"
+cp -RP "$install/lib/"librz_* "$out/lib/"
+cp -R "$install/lib/rizin" "$out/lib/rizin"
+cp -R "$install/share/rizin" "$out/share/rizin"
+
+# Meson writes absolute install names on macOS; make every link relative so the folder works from inside Eleven.app.
+if [ "$(uname)" = Darwin ]; then
+  relink() {
+    local file="$1" rpath="$2" dep
+    for dep in $(otool -L "$file" | awk 'NR > 1 { print $1 }' | grep "^$install/lib/" || true); do
+      install_name_tool -change "$dep" "@rpath/$(basename "$dep")" "$file" 2> /dev/null
+    done
+    install_name_tool -delete_rpath "\$ORIGIN/../lib" "$file" 2> /dev/null || true
+    install_name_tool -add_rpath "$rpath" "$file" 2> /dev/null || true
+    codesign -f -s - "$file" 2> /dev/null
+  }
+  relink "$out/bin/rizin" "@executable_path/../lib"
+  for lib in "$out"/lib/librz_*.dylib; do
+    [ -L "$lib" ] && continue
+    install_name_tool -id "@rpath/$(basename "$lib")" "$lib" 2> /dev/null
+    relink "$lib" "@loader_path"
+  done
+  for plugin in "$out"/lib/rizin/plugins/*.dylib; do relink "$plugin" "@loader_path/../.."; done
+  if otool -L "$out/bin/rizin" "$out"/lib/*.dylib "$out"/lib/rizin/plugins/*.dylib | grep -q "$install"; then
+    echo "build-rizin: a library still points into $install" >&2
+    exit 1
+  fi
+fi
 echo "$out"

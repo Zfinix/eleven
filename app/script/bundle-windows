@@ -22,6 +22,11 @@ cache="$app_dir/build/cache"
 zip="$app_dir/build/Eleven-$version-windows-x64.zip"
 node_version="${ELEVEN_NODE_VERSION:-$(node -v 2>/dev/null || echo v24.18.0)}"
 rizin_version="${RIZIN_VERSION:-v0.9.1}"
+rz_ghidra_version="${RZ_GHIDRA_VERSION:-v0.9.0}"
+
+extract() {
+  if command -v unzip > /dev/null; then unzip -q "$1" -d "$2"; else 7z x -y -o"$(cygpath -w "$2")" "$(cygpath -w "$1")" > /dev/null; fi
+}
 
 rm -rf "$out"
 mkdir -p "$out/bin" "$res" "$cache"
@@ -64,18 +69,36 @@ fi
 node_dist="node-$node_version-win-x64"
 [ -f "$cache/$node_dist.zip" ] || curl -fsSL "https://nodejs.org/dist/$node_version/$node_dist.zip" -o "$cache/$node_dist.zip"
 rm -rf "${cache:?}/$node_dist"
-unzip -q "$cache/$node_dist.zip" -d "$cache"
+extract "$cache/$node_dist.zip" "$cache"
 rm -rf "$cache/$node_dist/node_modules/corepack" "$cache/$node_dist"/corepack*
 cp -R "$cache/$node_dist" "$res/node"
 
-rizin_zip="rizin-windows-static-$rizin_version.zip"
+# Rizin's shared build, so it can load rz-ghidra (Ghidra's decompiler, no JVM), built here with Visual Studio.
+rizin_zip="rizin-windows-shared64-$rizin_version.zip"
 [ -f "$cache/$rizin_zip" ] || curl -fsSL "https://github.com/rizinorg/rizin/releases/download/$rizin_version/$rizin_zip" -o "$cache/$rizin_zip"
 rm -rf "$cache/rizin-windows" && mkdir -p "$cache/rizin-windows"
-unzip -q "$cache/$rizin_zip" -d "$cache/rizin-windows"
+extract "$cache/$rizin_zip" "$cache/rizin-windows"
 rizin_root="$(dirname "$(dirname "$(find "$cache/rizin-windows" -path '*/bin/rizin.exe' | head -n1)")")"
-mkdir -p "$res/rizin/bin"
-cp "$rizin_root/bin/rizin.exe" "$res/rizin/bin/rizin.exe"
+rz_ghidra="$cache/rz-ghidra-$rz_ghidra_version"
+if [ ! -f "$rz_ghidra/CMakeLists.txt" ]; then
+  rm -rf "$rz_ghidra" && mkdir -p "$rz_ghidra"
+  curl -fsSL "https://github.com/rizinorg/rz-ghidra/releases/download/$rz_ghidra_version/rz-ghidra-src-$rz_ghidra_version.tar.gz" \
+    | tar -xz -C "$rz_ghidra" --strip-components 1
+fi
+# Only the decompiler: the sleigh disassembler plugins link to core_ghidra.dll, which Windows won't look for in the plugin folder.
+cmake -S "$(cygpath -m "$rz_ghidra")" -B "$(cygpath -m "$rz_ghidra/build")" -A x64 \
+  -DCMAKE_PREFIX_PATH="$(cygpath -m "$rizin_root")" -DCMAKE_INSTALL_PREFIX="$(cygpath -m "$rizin_root")" \
+  -DRIZIN_INSTALL_PLUGDIR="$(cygpath -m "$rizin_root/lib/rizin/plugins")" \
+  -DBUILD_SLEIGH_PLUGIN=OFF -DBUILD_SLASPECS=ON -DUSE_SYSTEM_ZLIB=OFF > /dev/null
+cmake --build "$(cygpath -m "$rz_ghidra/build")" --config Release --parallel
+cmake --install "$(cygpath -m "$rz_ghidra/build")" --config Release > /dev/null
+[ -f "$rizin_root/lib/rizin/plugins/core_ghidra.dll" ] || { echo "rz-ghidra did not install core_ghidra.dll" >&2; exit 1; }
+mkdir -p "$res/rizin/bin" "$res/rizin/lib/rizin"
+cp "$rizin_root/bin/rizin.exe" "$rizin_root"/bin/rz_*.dll "$res/rizin/bin/"
+cp -R "$rizin_root/lib/rizin/plugins" "$res/rizin/lib/rizin/plugins"
 cp -R "$rizin_root/share" "$res/rizin/share"
+"$res/rizin/bin/rizin.exe" -q -e bin.demangle=false -c "e ghidra.sleighhome=$(cygpath -m "$res/rizin/lib/rizin/plugins/rz_ghidra_sleigh"); s entry0; af; pdg" \
+  "$res/rizin/bin/rizin.exe" | grep -q "{" || { echo "the bundled rizin could not decompile with rz-ghidra" >&2; exit 1; }
 
 if [ -n "${WINDOWS_CERT_PFX:-}" ]; then
   signtool="$(find "/c/Program Files (x86)/Windows Kits/10/bin" -path '*/x64/signtool.exe' 2> /dev/null | sort | tail -n1)"
@@ -86,7 +109,8 @@ if [ -n "${WINDOWS_CERT_PFX:-}" ]; then
   echo "signing"
   MSYS_NO_PATHCONV=1 "$signtool" sign /f "$(cygpath -w "$pfx")" /p "${WINDOWS_CERT_PASSWORD:-}" \
     /fd sha256 /tr http://timestamp.digicert.com /td sha256 /d Eleven \
-    "$(cygpath -w "$out/bin/Eleven.exe")" "$(cygpath -w "$res/rizin/bin/rizin.exe")" "$(cygpath -w "$res/gpuix-native.node")"
+    "$(cygpath -w "$out/bin/Eleven.exe")" "$(cygpath -w "$res/rizin/bin/rizin.exe")" "$(cygpath -w "$res/gpuix-native.node")" \
+    $(for dll in "$res"/rizin/bin/rz_*.dll "$res"/rizin/lib/rizin/plugins/*.dll; do cygpath -w "$dll"; done)
   rm -f "$pfx"
 else
   echo "WINDOWS_CERT_PFX not set; skipped code signing"
