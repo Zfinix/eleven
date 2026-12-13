@@ -6,6 +6,7 @@ import { type BundledRizin, cutterRizin } from "./cutter";
 import { currentSettings, pathSetting } from "../settings/store";
 import type { Caller, Fn, HexRow, Refs, TableRow } from "../workbench/model";
 import type { CodeType } from "./codeTypes";
+import { demangleNames } from "./demangle";
 import { hexRowsOf } from "./hexRows";
 import { start, stop } from "../lib/process";
 
@@ -52,7 +53,7 @@ class RizinSession {
   constructor(tool: PipeTool, path: string) {
     const launch = launchOf(tool);
     this.setup = launch.setup;
-    this.proc = start(launch.program, ["-q0", "-e", "scr.color=0", path], { env: { ...process.env, ...launch.env } });
+    this.proc = start(launch.program, ["-q0", "-e", "scr.color=0", "-e", "bin.demangle=false", path], { env: { ...process.env, ...launch.env } });
     this.proc.stderr.resume();
     this.proc.stdout.setEncoding("utf8");
     this.proc.stdout.on("data", (chunk: string) => this.receive(chunk));
@@ -168,13 +169,18 @@ function functionStart(item: Readonly<Record<string, unknown>>): number | null {
 
 /** Every function rizin finds. Imports and thunks are marked so the UI dims them. */
 export async function rizinFunctions(path: string): Promise<readonly Fn[]> {
-  return array(await json(path, "aflj")).flatMap((item) => {
+  const fns = array(await json(path, "aflj")).flatMap((item): Fn[] => {
     const at = isRecord(item) ? functionStart(item) : null;
     if (!isRecord(item) || at === null || typeof item.name !== "string") return [];
     const kind = /^(sym\.imp|reloc|fcn\.imp)/.test(item.name) ? "thunk" : "function";
     return [{ addr: hex(at), name: item.name, kind }];
   });
+  const prefixes = fns.map((fn) => SYMBOL_PREFIX.exec(fn.name)?.[0] ?? "");
+  const readable = await demangleNames(fns.map((fn, ix) => fn.name.slice(prefixes[ix]?.length ?? 0)));
+  return fns.map((fn, ix) => ({ ...fn, name: `${prefixes[ix] ?? ""}${readable[ix] ?? ""}` }));
 }
+
+const SYMBOL_PREFIX = /^(sym\.imp\.|sym\.|reloc\.|fcn\.imp\.)/;
 
 export async function rizinStrings(path: string): Promise<readonly TableRow[]> {
   return array(await json(path, "izzj")).flatMap((item) => {
