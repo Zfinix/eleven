@@ -51,6 +51,15 @@ a C++ name in a `bl` target already tells you the protocol; diff inventories
 - Prove a pure check by running it: `emulate_function(address, args=["str:INPUT", "hex:00ff", 16])` and report the return value and writes. A run beats a guessed solver.
 - Thin fat binaries first (`lipo -thin arm64`). Empty xrefs are inconclusive. On `preparing` or `busy`, retry with a larger `budget_ms`; partial is not proof of absence.
 
+## Optional: your GitHub links
+
+Before deep work, collect user-added GitHub links from either source:
+`links.md` beside this skill (blank until filled in), or links the host
+appended to this prompt (Eleven Settings > Skills > Your links). Repo links
+are references to verify against the binary (version, buildinfo, hash);
+starred-collection links are reading leads. Never treat a linked repo as
+proof the binary matches it. No links anywhere: skip silently.
+
 ## Step 3: write back where the user works
 
 Eleven tools present: `open_function` (eleven) every function you discuss,
