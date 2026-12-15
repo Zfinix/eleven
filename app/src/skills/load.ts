@@ -67,5 +67,15 @@ export function shownText(text: string): string {
 
 export function skillPrompt(skill: Skill, rest: string): string {
   const extra = rest.trim();
-  return [`Follow this Eleven playbook, "${skill.name}".`, "", skill.body, ...(extra ? ["", `The user added: ${extra}`] : [])].join("\n");
+  const block = (links: readonly string[], label: string): readonly string[] =>
+    links.length > 0 ? ["", label, ...links.map((link) => `- ${link}`)] : [];
+  const settings = currentSettings();
+  return [
+    `Follow this Eleven playbook, "${skill.name}".`,
+    "",
+    skill.body,
+    ...block(settings.skillRepoLinks, "GitHub repositories the user added as references. Check what they claim against the binary itself; a repo match still needs proof from the code:"),
+    ...block(settings.skillStarredLinks, "GitHub starred collections the user follows, for deeper reading on the same terms:"),
+    ...(extra ? ["", `The user added: ${extra}`] : []),
+  ].join("\n");
 }

@@ -2237,5 +2237,19 @@
   "slice.note.matches": "与这台 Mac 匹配",
   "slice.note.rosetta": "在这里通过 Rosetta 运行",
   "slice.note.runs": "可在这台 Mac 上运行",
-  "slice.note.wontRun": "无法在这里运行，但仍然可以阅读"
+  "slice.note.wontRun": "无法在这里运行，但仍然可以阅读",
+  "settings.group.links": "你的链接",
+  "settings.skillRepos": "GitHub 仓库",
+  "settings.skillRepos.desc": "技能可当作参考来核对的仓库。粘贴链接，再点添加。",
+  "settings.skillRepos.placeholder": "https://github.com/owner/repo",
+  "settings.skillRepos.added": "已添加仓库链接",
+  "settings.skillStarred": "GitHub 星标合集",
+  "settings.skillStarred.desc": "你在 GitHub 上星标的合集链接。粘贴一个，再点添加。",
+  "settings.skillStarred.placeholder": "https://github.com/stars/you/lists/name",
+  "settings.skillStarred.added": "已添加星标链接",
+  "settings.links.badLink": "这不是 github.com 链接",
+  "settings.links.already": "该链接已存在",
+  "settings.links.repo": "GitHub 仓库",
+  "settings.links.starred": "星标合集",
+  "settings.links.foot": "技能会随玩法一起收到这些链接。它们是需对照二进制核查的线索，本身不是证据。"
 }

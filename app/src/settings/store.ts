@@ -106,6 +106,10 @@ export type Settings = {
   readonly keepOnThisMac: boolean;
   readonly disabledSkills: readonly string[];
   readonly skillsInComposer: boolean;
+  /** GitHub repo links the user added in Settings; skills get them as references to check. Empty until they paste some. */
+  readonly skillRepoLinks: readonly string[];
+  /** Links to GitHub starred collections, same idea. */
+  readonly skillStarredLinks: readonly string[];
   readonly ghidraPseudocode: boolean;
   readonly ghidraMemory: "Automatic" | "2 GB" | "4 GB" | "8 GB" | "16 GB" | "32 GB" | "64 GB";
   readonly ghidraTimeout: "30 minutes" | "2 hours" | "6 hours" | "12 hours";
@@ -201,6 +205,8 @@ export const DEFAULT_SETTINGS: Settings = {
   keepOnThisMac: false,
   disabledSkills: [],
   skillsInComposer: true,
+  skillRepoLinks: [],
+  skillStarredLinks: [],
   ghidraPseudocode: true,
   ghidraMemory: "Automatic",
   ghidraTimeout: "30 minutes",
@@ -315,6 +321,8 @@ const SETTINGS: z.ZodType<Settings> = z.object({
   keepOnThisMac: z.boolean().catch(D.keepOnThisMac),
   disabledSkills: z.array(z.string()).catch([]),
   skillsInComposer: z.boolean().catch(D.skillsInComposer),
+  skillRepoLinks: z.array(z.string()).catch([]),
+  skillStarredLinks: z.array(z.string()).catch([]),
   ghidraPseudocode: z.boolean().catch(D.ghidraPseudocode),
   ghidraMemory: z.enum(["Automatic", "2 GB", "4 GB", "8 GB", "16 GB", "32 GB", "64 GB"]).catch(D.ghidraMemory),
   ghidraTimeout: z.enum(["30 minutes", "2 hours", "6 hours", "12 hours"]).catch(D.ghidraTimeout),
