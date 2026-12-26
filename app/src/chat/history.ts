@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { rememberProject } from "../engine/project";
@@ -11,6 +11,7 @@ import { supportPath } from "../lib/support";
 import type { Message } from "./thread";
 
 const THREADS = supportPath("threads");
+const INDEX = supportPath("thread-index.json");
 const MESSAGE_KINDS = new Set(["user", "agent", "permission", "note"]);
 
 export type SavedThread = {
@@ -82,15 +83,76 @@ export function loadThread(id: string): SavedThread | null {
   }
 }
 
+const SUMMARY = z.object({
+  id: z.string(),
+  title: z.string(),
+  target: z.string().nullable(),
+  project: z.string().nullable(),
+  updatedAt: z.number(),
+  named: z.string().optional(),
+});
+const INDEXED = z.record(z.string(), z.object({ stamp: z.string(), summary: SUMMARY }));
+
+type Indexed = { readonly stamp: string; readonly summary: ThreadSummary };
+
+let index: Map<string, Indexed> | null = null;
+
+function stamp(id: string): string | null {
+  try {
+    const { size, mtimeMs } = statSync(file(id));
+    return `${size}:${mtimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+function readIndex(): Map<string, Indexed> {
+  try {
+    const entries = Object.entries(readOr(INDEXED, JSON.parse(readFileSync(INDEX, "utf8")), {}));
+    return new Map(entries.map(([id, { stamp: at, summary: { named, ...rest } }]) => [id, { stamp: at, summary: named ? { ...rest, named } : rest }]));
+  } catch {
+    return new Map();
+  }
+}
+
+function indexed(): Map<string, Indexed> {
+  index ??= readIndex();
+  return index;
+}
+
+function saveIndex(): void {
+  try {
+    writeFileSync(INDEX, `${JSON.stringify(Object.fromEntries(indexed()))}\n`);
+  } catch {
+    return;
+  }
+}
+
+function remember(thread: SavedThread): ThreadSummary {
+  const { messages: _, ...summary } = thread;
+  const at = stamp(thread.id);
+  if (at) indexed().set(thread.id, { stamp: at, summary });
+  return summary;
+}
+
+/** A chat's title and owner without reading its messages, unless the file changed since it was indexed. */
+function summaryOf(id: string): ThreadSummary | null {
+  const known = indexed().get(id);
+  if (known && known.stamp === stamp(id)) return known.summary;
+  const saved = loadThread(id);
+  return saved ? remember(saved) : null;
+}
+
 export function listThreads(): readonly ThreadSummary[] {
   try {
-    return readdirSync(THREADS)
-      .filter((name) => name.endsWith(".json"))
-      .flatMap((name) => {
-        const saved = loadThread(name.slice(0, -5));
-        return saved ? [{ id: saved.id, title: saved.named ?? saved.title, target: saved.target, project: saved.project, updatedAt: saved.updatedAt }] : [];
-      })
-      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const ids = readdirSync(THREADS).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5));
+    const before = new Map(indexed());
+    const summaries = ids.flatMap((id) => summaryOf(id) ?? []);
+    const live = new Set(ids);
+    for (const id of indexed().keys()) if (!live.has(id)) indexed().delete(id);
+    const changed = before.size !== indexed().size || [...indexed()].some(([id, entry]) => before.get(id) !== entry);
+    if (changed) saveIndex();
+    return summaries.map(({ id, title, named, target, project, updatedAt }) => ({ id, title: named ?? title, target, project, updatedAt })).sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
     return [];
   }
@@ -107,12 +169,14 @@ function write(thread: SavedThread): void {
   } catch {
     return;
   }
+  remember(thread);
+  saveIndex();
   for (const listener of listeners) listener();
 }
 
 /** Saves a thread, keeping any name you gave it. A chat stays in the first project it joined. */
 export function saveThread(thread: SavedThread): void {
-  const saved = loadThread(thread.id);
+  const saved = summaryOf(thread.id);
   const kept = { ...thread, project: saved?.project ?? thread.project };
   write(saved?.named ? { ...kept, named: saved.named } : kept);
 }
@@ -128,6 +192,7 @@ export function deleteThread(id: string): void {
   } catch {
     return;
   }
+  if (indexed().delete(id)) saveIndex();
   for (const listener of listeners) listener();
 }
 
