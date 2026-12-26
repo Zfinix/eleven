@@ -6,8 +6,9 @@ import { delimiter, dirname, join } from "node:path";
 import { isRecord, stringField, type JsonRecord } from "../lib/guards";
 import { cacheDir } from "../settings/actions";
 import type { Caller, Fn, Refs, SourceText, TableRow } from "../workbench/model";
-import { run, runSync } from "../lib/process";
-import { OS, zipListing } from "../lib/platform";
+import { run } from "../lib/process";
+import { OS } from "../lib/platform";
+import { zipNames } from "../lib/zip";
 import { apkFiles, type ApkFiles, readResourceStrings, smaliClass, smaliFile, smaliMethod } from "./apk";
 import type { Procedure } from "./procedures";
 import { newestFirst } from "../lib/version";
@@ -92,9 +93,7 @@ export function isAndroidCode(path: string): boolean {
     const magic = head(path, 4);
     if (magic === "dex\n") return true;
     if (magic !== "PK\u0003\u0004") return false;
-    const [lister, args] = zipListing(path);
-    const listing = runSync(lister, args, { maxBuffer: 64 << 20 });
-    return listing.split(/\r?\n/).some((entry) => /^classes\d*\.dex$/.test(entry));
+    return zipNames(path).some((entry) => /^classes\d*\.dex$/.test(entry));
   } catch {
     return false;
   }

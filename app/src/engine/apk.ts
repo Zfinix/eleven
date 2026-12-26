@@ -3,8 +3,9 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, delimiter, dirname, join, relative } from "node:path";
 
-import { cacheRoot, OS, zipExtract, zipListing } from "../lib/platform";
+import { cacheRoot, OS, zipExtract } from "../lib/platform";
 import { run, runSync } from "../lib/process";
+import { zipNames } from "../lib/zip";
 import type { TableRow } from "../workbench/model";
 
 /** Splits Play ships beside the base APK: per-ABI native code, per-density images, per-language strings. */
@@ -13,8 +14,7 @@ const NATIVE = /^lib\/[^/]+\/[^/]+\.so$/;
 
 export function entries(zip: string): readonly string[] {
   try {
-    const [lister, args] = zipListing(zip);
-    return runSync(lister, args, { maxBuffer: 64 << 20 }).split(/\r?\n/).filter(Boolean);
+    return zipNames(zip).filter((name) => name !== "");
   } catch {
     return [];
   }
