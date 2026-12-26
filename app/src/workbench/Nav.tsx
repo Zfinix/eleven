@@ -16,7 +16,7 @@ import { Footer, type FooterMenu } from "./sidebar/Footer";
 import { FnRowView, FunctionsHead, type FnView, MatchNote } from "./sidebar/Functions";
 import { hasFunctionModules, indexFunctionModules } from "./sidebar/functionModules";
 import { FolderContext, type FolderState, loadFolds, saveFolds } from "./sidebar/memory";
-import { functionRows, type FnShow, type FnSort, sourcePaths } from "./sidebar/model";
+import { functionTree, type FnShow, type FnSort, sourcePaths, treeRows } from "./sidebar/model";
 import { Faint, useSectionOpen } from "./sidebar/parts";
 import { Blocks, InThisModel, Kernels } from "./sidebar/ModelSections";
 import { Chats, FileViews, YourWork } from "./sidebar/Sections";
@@ -101,10 +101,11 @@ function NavList({ view, flipped, hasSources }: { readonly view: FnView; readonl
   const fnFlipped = useMemo(() => new Set([...flipped].filter((key) => key.startsWith(FN_KEY)).map((key) => key.slice(FN_KEY.length))), [flipped]);
   const sourceItems = useSourceFileItems(!noCode);
   const query = wb.s.filter.trim();
-  const rows = useMemo(
-    () => (open && !noCode ? functionRows(program.functions, { nameOf, renamed: new Set(wb.s.names.keys()), query: wb.s.filter, show: view.show, sort: view.sort, ...(view.modules ? { modules: view.modules } : {}), flipped: fnFlipped, yoursOpen: hasSources === false, bareFiles: program.bareFiles ?? [] }) : []),
-    [open, noCode, program, wb.s.names, wb.s.filter, view.show, view.sort, view.modules, fnFlipped, hasSources, language],
+  const tree = useMemo(
+    () => (open && !noCode ? functionTree(program.functions, { nameOf, names: wb.s.names, query: wb.s.filter, show: view.show, sort: view.sort, ...(view.modules ? { modules: view.modules } : {}), yoursOpen: hasSources === false, bareFiles: program.bareFiles ?? [] }) : null),
+    [open, noCode, program, wb.s.names, wb.s.filter, view.show, view.sort, view.modules, hasSources, language],
   );
+  const rows = useMemo(() => (tree ? treeRows(tree, fnFlipped) : []), [tree, fnFlipped]);
   const searching = open && !noCode && query.length > 0 && (view.sort === "files" || view.sort === "modules");
   const firstMatch = rows.find((row) => row.kind === "fn");
   const fixed = noCode

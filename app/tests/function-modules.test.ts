@@ -44,7 +44,7 @@ test("no guess crosses a marker of another or unknown module", () => {
 
 test("module headings sort A to Z with Imports and Unmapped last, and mark guesses", () => {
   const modules = indexFunctionModules(UNITY);
-  const base = { nameOf: (addr: string) => UNITY.find((f) => f.addr === addr)?.name ?? addr, renamed: new Set<string>(), query: "", show: "all" as const, sort: "modules" as const, modules };
+  const base = { nameOf: (addr: string) => UNITY.find((f) => f.addr === addr)?.name ?? addr, names: new Map<string, string>(), query: "", show: "all" as const, sort: "modules" as const, modules };
   const folded = functionRows(UNITY, { ...base, flipped: new Set<string>() });
   expect(folded.map((row) => (row.kind === "node" ? `${row.name} ${row.count}` : row.label))).toEqual(["Animation 1", "Audio 3", "Physics 5", "Imports 1", "Unmapped 3"]);
   const open = functionRows(UNITY, { ...base, flipped: new Set(["#module/Physics", "#module/Physics/#unnamed"]) });
@@ -54,7 +54,7 @@ test("module headings sort A to Z with Imports and Unmapped last, and mark guess
 
 test("search matches module names and says where each match lives", () => {
   const modules = indexFunctionModules(UNITY);
-  const rows = functionRows(UNITY, { nameOf: (addr) => UNITY.find((f) => f.addr === addr)?.name ?? addr, renamed: new Set(), query: "physics", show: "all", sort: "modules", modules, flipped: new Set() });
+  const rows = functionRows(UNITY, { nameOf: (addr) => UNITY.find((f) => f.addr === addr)?.name ?? addr, names: new Map(), query: "physics", show: "all", sort: "modules", modules, flipped: new Set() });
   const where = rows.flatMap((row) => (row.kind === "fn" && row.fn.addr === "0x2010" ? [row.where] : []));
   expect(rows.length).toBe(5);
   expect(where).toEqual(["Physics · guessed"]);

@@ -11,7 +11,7 @@ const FNS: readonly Fn[] = [
   fn("0x100001224", "-[DictionaryBrowserApp finishLaunching]"),
   fn("0x100002404", "_NSLog", "thunk"),
 ];
-const base = { nameOf: (addr: string) => FNS.find((f) => f.addr === addr)?.name ?? addr, renamed: new Set<string>(), query: "", show: "all" as const, flipped: new Set<string>() };
+const base = { nameOf: (addr: string) => FNS.find((f) => f.addr === addr)?.name ?? addr, names: new Map<string, string>(), query: "", show: "all" as const, flipped: new Set<string>() };
 
 test("owners split from C++, Ghidra and Objective-C names", () => {
   expect(splitOwner("A::B::run")).toEqual({ owner: "A::B", member: "run" });

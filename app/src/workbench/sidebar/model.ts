@@ -29,10 +29,20 @@ const RUNTIME_NAME = /^(?:_?\$s|_?\$S|_+swift|swift_|_?objc_|outlined |type meta
 /** A function no symbol names, called by the address the decompiler gave it. */
 const UNNAMED = /^(?:thunk_)?(?:FUN|sub|fcn|LAB)_[0-9a-fA-F]+$/;
 
-export function originOf(fn: Fn, name: string): Origin {
+function originFor(fn: Fn, name: string): Origin {
   if (fn.file) return LIBRARY_PACKAGE.test(fn.file) ? "libraries" : "yours";
   if (fn.kind === "thunk") return "imports";
   return RUNTIME_NAME.test(name) ? "runtime" : "yours";
+}
+
+const origins = new WeakMap<Fn, { readonly name: string; readonly origin: Origin }>();
+
+export function originOf(fn: Fn, name: string): Origin {
+  const known = origins.get(fn);
+  if (known?.name === name) return known.origin;
+  const origin = originFor(fn, name);
+  origins.set(fn, { name, origin });
+  return origin;
 }
 
 /** The source file a file row stands for: its tree path without the module or origin heading (`#yours/`) or the root's leading separator. */
@@ -75,6 +85,58 @@ export function splitOwner(name: string): { readonly owner: string; readonly mem
 
 const byName = (nameOf: (addr: string) => string) => (a: Fn, b: Fn): number => nameOf(a.addr).localeCompare(nameOf(b.addr));
 
+const MOVED_LIMIT = 16;
+
+const orders = new WeakMap<readonly Fn[], { readonly names: ReadonlyMap<string, string>; readonly order: readonly Fn[] }>();
+
+/** The addresses whose names differ between two snapshots, or null when too many changed to patch the order. */
+function movedBetween(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): ReadonlySet<string> | null {
+  const moved = new Set<string>();
+  for (const [addr, name] of after) if (before.get(addr) !== name) moved.add(addr);
+  for (const addr of before.keys()) if (!after.has(addr)) moved.add(addr);
+  return moved.size > MOVED_LIMIT ? null : moved;
+}
+
+function insertSorted(order: Fn[], fn: Fn, compare: (a: Fn, b: Fn) => number): void {
+  let low = 0;
+  let high = order.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const at = order[mid];
+    if (at && compare(at, fn) <= 0) low = mid + 1;
+    else high = mid;
+  }
+  order.splice(low, 0, fn);
+}
+
+/** The functions A to Z, sorted once per program; a rename moves only the renamed ones. */
+export function nameOrder(fns: readonly Fn[], names: ReadonlyMap<string, string>, nameOf: (addr: string) => string): readonly Fn[] {
+  const known = orders.get(fns);
+  if (known?.names === names) return known.order;
+  const compare = byName(nameOf);
+  const moved = known ? movedBetween(known.names, names) : null;
+  let order: readonly Fn[];
+  if (known && moved) {
+    const kept = known.order.filter((fn) => !moved.has(fn.addr));
+    for (const fn of fns) if (moved.has(fn.addr)) insertSorted(kept, fn, compare);
+    order = kept;
+  } else {
+    order = [...fns].sort(compare);
+  }
+  orders.set(fns, { names, order });
+  return order;
+}
+
+const lowered = new WeakMap<Fn, { readonly name: string; readonly lower: string }>();
+
+function lowerName(fn: Fn, name: string): string {
+  const known = lowered.get(fn);
+  if (known?.name === name) return known.lower;
+  const lower = name.toLowerCase();
+  lowered.set(fn, { name, lower });
+  return lower;
+}
+
 type Placed = { readonly segments: readonly string[]; readonly leaf: TreeKind; readonly sep: string; readonly member: string };
 
 /** Where a function sits in the tree: under its source file when the engine knows it, else under its namespaces and class. */
@@ -91,6 +153,16 @@ function place(fn: Fn, name: string): Placed | null {
   return { segments: split.owner.split("::").filter(Boolean), leaf: "class", sep: "::", member: split.member };
 }
 
+const placements = new WeakMap<Fn, { readonly name: string; readonly placed: Placed | null }>();
+
+function placeOf(fn: Fn, name: string): Placed | null {
+  const known = placements.get(fn);
+  if (known?.name === name) return known.placed;
+  const placed = place(fn, name);
+  placements.set(fn, { name, placed });
+  return placed;
+}
+
 type TreeNode = {
   readonly name: string;
   readonly path: string;
@@ -99,44 +171,69 @@ type TreeNode = {
   count: number;
   readonly children: Map<string, TreeNode>;
   readonly fns: { readonly fn: Fn; readonly member: string }[];
+  kids: readonly TreeNode[];
 };
 
 function child(parent: TreeNode, name: string, sep: string): TreeNode {
   const found = parent.children.get(name);
   if (found) return found;
-  const made: TreeNode = { name, path: parent.path ? `${parent.path}/${name}` : `${sep}${name}`, sep, tree: "folder", count: 0, children: new Map(), fns: [] };
+  const made: TreeNode = { name, path: parent.path ? `${parent.path}/${name}` : `${sep}${name}`, sep, tree: "folder", count: 0, children: new Map(), fns: [], kids: [] };
   parent.children.set(name, made);
   return made;
 }
 
 const FOLDERS_FIRST: Readonly<Record<TreeKind, number>> = { group: 0, folder: 0, class: 1, file: 1 };
 
+const byTree = (a: TreeNode, b: TreeNode): number => FOLDERS_FIRST[a.tree] - FOLDERS_FIRST[b.tree] || a.name.localeCompare(b.name);
+
+/** Sorts each level once, so folding and unfolding only walks what's open. */
+function settle(node: TreeNode): void {
+  node.kids = [...node.children.values()].sort(byTree);
+  const byMember = (a: { readonly member: string }, b: { readonly member: string }): number => a.member.localeCompare(b.member);
+  if (node.fns.some((entry, ix) => ix > 0 && byMember(node.fns[ix - 1] ?? entry, entry) > 0)) node.fns.sort(byMember);
+  for (const kid of node.kids) settle(kid);
+}
+
 /** A folder holding only one other folder shows as one row, `com.google.android`, the way editors compact them. */
 function compact(node: TreeNode): { readonly node: TreeNode; readonly name: string } {
   let at = node;
   let name = node.name;
   for (;;) {
-    const only = at.children.size === 1 ? [...at.children.values()][0] : undefined;
+    const only = at.kids.length === 1 ? at.kids[0] : undefined;
     if (at.tree !== "folder" || at.fns.length > 0 || !only || only.tree !== "folder") return { node: at, name };
     at = only;
     name = `${name}${at.sep}${at.name}`;
   }
 }
 
-function emit(node: TreeNode, depth: number, flipped: ReadonlySet<string>, out: FnRow[], alone: boolean): void {
+type Decorate = (row: FnRow) => FnRow;
+
+const same: Decorate = (row) => row;
+
+function emit(node: TreeNode, depth: number, flipped: ReadonlySet<string>, out: FnRow[], alone: boolean, decorate: Decorate): void {
   const { node: shown, name } = compact(node);
   const open = openAt(shown.path, flipped, alone);
   const ext = shown.tree === "file" ? (shown.name.split(".").pop() ?? "").toLowerCase() : "";
   out.push({ kind: "node", path: shown.path, name, tree: shown.tree, ext, depth, count: shown.count, open });
   if (!open) return;
-  const kids = [...shown.children.values()].sort((a, b) => FOLDERS_FIRST[a.tree] - FOLDERS_FIRST[b.tree] || a.name.localeCompare(b.name));
-  for (const kid of kids) emit(kid, depth + 1, flipped, out, kids.length === 1 && shown.fns.length === 0);
-  for (const { fn, member } of [...shown.fns].sort((a, b) => a.member.localeCompare(b.member))) out.push({ kind: "fn", fn, label: member, depth: depth + 1 });
+  const only = shown.kids.length === 1 && shown.fns.length === 0;
+  for (const kid of shown.kids) emit(kid, depth + 1, flipped, out, only, decorate);
+  for (const { fn, member } of shown.fns) out.push(decorate({ kind: "fn", fn, label: member, depth: depth + 1 }));
 }
 
-/** One origin's functions as a tree: packages and source files, or namespaces and classes, then the rest, with unnamed ones folded together. */
-function treeRows(fns: readonly Fn[], nameOf: (addr: string) => string, flipped: ReadonlySet<string>, prefix: string, depth: number, bare: readonly string[] = []): readonly FnRow[] {
-  const root: TreeNode = { name: "", path: prefix, sep: "", tree: "folder", count: 0, children: new Map(), fns: [] };
+/** One origin's or module's functions as a sorted tree, before any folding. */
+type Built = {
+  readonly tops: readonly TreeNode[];
+  readonly loose: readonly FnRow[];
+  readonly unnamed: readonly FnRow[];
+  readonly alone: boolean;
+  readonly prefix: string;
+  readonly depth: number;
+};
+
+/** One origin's functions, given A to Z, as a tree: packages and source files, or namespaces and classes, then the rest, with unnamed ones folded together. */
+function build(fns: readonly Fn[], nameOf: (addr: string) => string, prefix: string, depth: number, bare: readonly string[] = []): Built {
+  const root: TreeNode = { name: "", path: prefix, sep: "", tree: "folder", count: 0, children: new Map(), fns: [], kids: [] };
   for (const file of bare) {
     let at = root;
     const segments = file.split("/").filter(Boolean);
@@ -149,7 +246,7 @@ function treeRows(fns: readonly Fn[], nameOf: (addr: string) => string, flipped:
   const unnamed: Fn[] = [];
   for (const fn of fns) {
     const name = nameOf(fn.addr);
-    const placed = place(fn, name);
+    const placed = placeOf(fn, name);
     if (!placed) {
       (UNNAMED.test(name) ? unnamed : loose).push(fn);
       continue;
@@ -162,46 +259,69 @@ function treeRows(fns: readonly Fn[], nameOf: (addr: string) => string, flipped:
     });
     at.fns.push({ fn, member: placed.member });
   }
-  const out: FnRow[] = [];
-  const tops = [...root.children.values()].sort((a, b) => FOLDERS_FIRST[a.tree] - FOLDERS_FIRST[b.tree] || a.name.localeCompare(b.name));
-  const alone = tops.length + loose.length + (unnamed.length > 0 ? 1 : 0) === 1;
-  for (const top of tops) emit(top, depth, flipped, out, alone);
-  const rank = (fn: Fn): number => (fn.kind === "thunk" ? 1 : 0);
-  for (const fn of [...loose].sort((a, b) => rank(a) - rank(b) || byName(nameOf)(a, b))) out.push({ kind: "fn", fn, label: nameOf(fn.addr), depth });
-  if (unnamed.length > 0) {
-    const path = `${prefix}/#unnamed`;
-    const open = openAt(path, flipped, alone);
-    out.push({ kind: "node", path, name: t("workbench.side.unnamed"), tree: "folder", ext: "", depth, count: unnamed.length, open });
-    if (open) for (const fn of [...unnamed].sort((a, b) => (BigInt(a.addr) < BigInt(b.addr) ? -1 : 1))) out.push({ kind: "fn", fn, label: nameOf(fn.addr), depth: depth + 1 });
+  settle(root);
+  const sortedLoose = [...loose.filter((fn) => fn.kind !== "thunk"), ...loose.filter((fn) => fn.kind === "thunk")];
+  const sortedUnnamed = unnamed.map((fn) => ({ fn, at: BigInt(fn.addr) })).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return {
+    tops: root.kids,
+    loose: sortedLoose.map((fn): FnRow => ({ kind: "fn", fn, label: nameOf(fn.addr), depth })),
+    unnamed: sortedUnnamed.map(({ fn }): FnRow => ({ kind: "fn", fn, label: nameOf(fn.addr), depth: depth + 1 })),
+    alone: root.kids.length + loose.length + (unnamed.length > 0 ? 1 : 0) === 1,
+    prefix,
+    depth,
+  };
+}
+
+function emitBuilt(built: Built, flipped: ReadonlySet<string>, decorate: Decorate, out: FnRow[]): void {
+  for (const top of built.tops) emit(top, built.depth, flipped, out, built.alone, decorate);
+  for (const row of built.loose) out.push(decorate(row));
+  if (built.unnamed.length === 0) return;
+  const path = `${built.prefix}/#unnamed`;
+  const open = openAt(path, flipped, built.alone);
+  out.push({ kind: "node", path, name: t("workbench.side.unnamed"), tree: "folder", ext: "", depth: built.depth, count: built.unnamed.length, open });
+  if (open) for (const row of built.unnamed) out.push(decorate(row));
+}
+
+/** A heading's tree is only built the first time it's opened. */
+type Group = { readonly path: string; readonly label: string; readonly count: number; readonly startsOpen: boolean; readonly body: () => Built; readonly decorate: Decorate };
+
+/** The function list before folding: flat rows, or groups whose trees fold without being rebuilt. */
+export type FnTree =
+  | { readonly kind: "flat"; readonly rows: readonly FnRow[] }
+  | { readonly kind: "groups"; readonly heads: boolean; readonly groups: readonly Group[] };
+
+function lazy(make: () => Built): () => Built {
+  let built: Built | null = null;
+  return () => (built ??= make());
+}
+
+function groupBy<K, V>(items: readonly V[], key: (item: V) => K): Map<K, V[]> {
+  const groups = new Map<K, V[]>();
+  for (const item of items) {
+    const at = key(item);
+    const list = groups.get(at);
+    if (list) list.push(item);
+    else groups.set(at, [item]);
   }
-  return out;
+  return groups;
 }
 
 /** Your code first, then libraries, imports and runtime code, each under its own folded heading; Your code starts open when it's the only way in. */
-function fileRows(fns: readonly Fn[], nameOf: (addr: string) => string, flipped: ReadonlySet<string>, yoursOpen: boolean, bare: readonly string[]): readonly FnRow[] {
-  const byOrigin = new Map<Origin, Fn[]>();
-  for (const fn of fns) {
-    const origin = originOf(fn, nameOf(fn.addr));
-    const list = byOrigin.get(origin) ?? [];
-    list.push(fn);
-    byOrigin.set(origin, list);
-  }
-  const bareBy = new Map<Origin, string[]>();
-  for (const file of bare) {
-    const origin: Origin = LIBRARY_PACKAGE.test(file) ? "libraries" : "yours";
-    bareBy.set(origin, [...(bareBy.get(origin) ?? []), file]);
-  }
+function fileTree(fns: readonly Fn[], nameOf: (addr: string) => string, yoursOpen: boolean, bare: readonly string[]): FnTree {
+  const byOrigin = groupBy(fns, (fn) => originOf(fn, nameOf(fn.addr)));
+  const bareBy = groupBy(bare, (file): Origin => (LIBRARY_PACKAGE.test(file) ? "libraries" : "yours"));
   const origins = ORIGINS.filter((origin) => byOrigin.has(origin) || bareBy.has(origin));
-  if (origins.length <= 1) return treeRows(fns, nameOf, flipped, "", 0, bare);
-  return origins.flatMap((origin): readonly FnRow[] => {
-    const list = byOrigin.get(origin) ?? [];
-    const path = `#${origin}`;
-    const open = openAt(path, flipped, yoursOpen && origin === "yours");
-    const head: FnRow = { kind: "node", path, name: t(ORIGIN_LABEL[origin]), tree: "group", ext: "", depth: 0, count: list.length, open };
-    return open ? [head, ...treeRows(list, nameOf, flipped, path, 0, bareBy.get(origin) ?? [])] : [head];
-  });
+  if (origins.length <= 1) return { kind: "groups", heads: false, groups: [{ path: "", label: "", count: fns.length, startsOpen: true, body: lazy(() => build(fns, nameOf, "", 0, bare)), decorate: same }] };
+  return {
+    kind: "groups",
+    heads: true,
+    groups: origins.map((origin): Group => {
+      const list = byOrigin.get(origin) ?? [];
+      const path = `#${origin}`;
+      return { path, label: t(ORIGIN_LABEL[origin]), count: list.length, startsOpen: yoursOpen && origin === "yours", body: lazy(() => build(list, nameOf, path, 0, bareBy.get(origin) ?? [])), decorate: same };
+    }),
+  };
 }
-
 /** Where a search match lives, so a flat result list still says which package or class, and whether it's your code. */
 function whereOf(fn: Fn, name: string): string {
   const origin = originOf(fn, name);
@@ -231,64 +351,96 @@ function moduleWhere(fn: Fn, name: string, modules: FunctionModules): string {
 }
 
 /** One folded heading per module, A to Z with Imports and Unmapped last, each holding the usual file and class tree. */
-function moduleRows(fns: readonly Fn[], nameOf: (addr: string) => string, flipped: ReadonlySet<string>, modules: FunctionModules): readonly FnRow[] {
-  const groups = new Map<string, Fn[]>();
-  for (const fn of fns) {
-    const name = moduleOf(fn, modules);
-    groups.set(name, [...(groups.get(name) ?? []), fn]);
-  }
+function moduleTree(fns: readonly Fn[], nameOf: (addr: string) => string, modules: FunctionModules): FnTree {
+  const groups = groupBy(fns, (fn) => moduleOf(fn, modules));
   const last = (name: string): number => (name === IMPORTS ? 1 : name === UNMAPPED ? 2 : 0);
   const ordered = [...groups.entries()].sort(([a], [b]) => last(a) - last(b) || a.localeCompare(b));
-  return ordered.flatMap(([name, list]) => {
-    const path = `#module/${name}`;
-    const open = openAt(path, flipped, false);
-    const head: FnRow = { kind: "node", path, name: moduleLabel(name), tree: "group", ext: "", depth: 0, count: list.length, open };
-    if (!open) return [head];
-    return [head, ...treeRows(list, nameOf, flipped, path, 0).map((row): FnRow => {
-      const module = row.kind === "fn" ? modules.get(row.fn.addr) : undefined;
-      return row.kind === "fn" && module ? { ...row, module } : row;
-    })];
-  });
+  const decorate: Decorate = (row) => {
+    const module = row.kind === "fn" ? modules.get(row.fn.addr) : undefined;
+    return row.kind === "fn" && module ? { ...row, module } : row;
+  };
+  return {
+    kind: "groups",
+    heads: true,
+    groups: ordered.map(([name, list]): Group => {
+      const path = `#module/${name}`;
+      return { path, label: moduleLabel(name), count: list.length, startsOpen: false, body: lazy(() => build(list, nameOf, path, 0)), decorate };
+    }),
+  };
 }
 
-/** The function list as the sidebar draws it: filtered, then as a file or module tree, or sorted flat. */
-export function functionRows(fns: readonly Fn[], options: {
+export type FnTreeOptions = {
   readonly nameOf: (addr: string) => string;
-  readonly renamed: ReadonlySet<string>;
+  /** Your renames by address, so the A to Z order is kept between renames instead of sorted again. */
+  readonly names: ReadonlyMap<string, string>;
   readonly query: string;
   readonly show: FnShow;
   readonly sort: FnSort;
   /** Which module each function belongs to, for grouping by module. */
   readonly modules?: FunctionModules;
-  /** Groups and folders the user clicked away from how they start. */
-  readonly flipped: ReadonlySet<string>;
   /** Your code starts open, for a binary with no source files to start from. */
   readonly yoursOpen?: boolean;
   /** Decompiled files with no functions of their own (Android R classes, interfaces, constants), listed under their package. */
   readonly bareFiles?: readonly string[];
-}): readonly FnRow[] {
-  const { nameOf, renamed, query, show, sort, flipped, yoursOpen = false, bareFiles = [] } = options;
+};
+
+/** The function list filtered and grouped, ready to fold: as a file or module tree, or sorted flat. */
+export function functionTree(fns: readonly Fn[], options: FnTreeOptions): FnTree {
+  const { nameOf, names, query, show, sort, yoursOpen = false, bareFiles = [] } = options;
   const modules = sort === "modules" ? (options.modules ?? new Map<string, FunctionModule>()) : undefined;
   const needle = query.trim().toLowerCase();
-  const shown = fns.filter((fn) => {
-    if (show === "renamed" && !renamed.has(fn.addr)) return false;
+  const shown = nameOrder(fns, names, nameOf).filter((fn) => {
+    if (show === "renamed" && !names.has(fn.addr)) return false;
     if (show === "imports" && fn.kind !== "thunk") return false;
     if (show === "yours" && originOf(fn, nameOf(fn.addr)) !== "yours") return false;
-    return !needle || nameOf(fn.addr).toLowerCase().includes(needle) || fn.addr.includes(needle) || (fn.file?.toLowerCase().includes(needle) ?? false) || (modules ? moduleOf(fn, modules).toLowerCase().includes(needle) : false);
+    return !needle || lowerName(fn, nameOf(fn.addr)).includes(needle) || fn.addr.includes(needle) || (fn.file?.toLowerCase().includes(needle) ?? false) || (modules ? moduleOf(fn, modules).toLowerCase().includes(needle) : false);
   });
-  const flat = (list: readonly Fn[]): readonly FnRow[] => list.map((fn) => ({ kind: "fn", fn, label: nameOf(fn.addr), depth: 0 }));
+  const flat = (list: readonly Fn[]): FnTree => ({ kind: "flat", rows: list.map((fn) => ({ kind: "fn", fn, label: nameOf(fn.addr), depth: 0 })) });
   if (sort === "address") return flat([...shown].sort((a, b) => (BigInt(a.addr) < BigInt(b.addr) ? -1 : 1)));
-  if (sort === "name") return flat([...shown].sort(byName(nameOf)));
+  if (sort === "name") return flat(shown);
   if (needle && modules) {
-    return [...shown].sort((a, b) => moduleOf(a, modules).localeCompare(moduleOf(b, modules)) || byName(nameOf)(a, b)).map((fn) => ({ kind: "fn", fn, label: nameOf(fn.addr), depth: 0, where: moduleWhere(fn, nameOf(fn.addr), modules) }));
+    return { kind: "flat", rows: [...shown].sort((a, b) => moduleOf(a, modules).localeCompare(moduleOf(b, modules))).map((fn) => ({ kind: "fn", fn, label: nameOf(fn.addr), depth: 0, where: moduleWhere(fn, nameOf(fn.addr), modules) })) };
   }
   if (needle) {
-    const yoursFirst = (fn: Fn): number => (originOf(fn, nameOf(fn.addr)) === "yours" ? 0 : 1);
-    return [...shown].sort((a, b) => yoursFirst(a) - yoursFirst(b) || byName(nameOf)(a, b)).map((fn) => ({ kind: "fn", fn, label: nameOf(fn.addr), depth: 0, where: whereOf(fn, nameOf(fn.addr)) }));
+    const yours = (fn: Fn): boolean => originOf(fn, nameOf(fn.addr)) === "yours";
+    return { kind: "flat", rows: [...shown.filter(yours), ...shown.filter((fn) => !yours(fn))].map((fn) => ({ kind: "fn", fn, label: nameOf(fn.addr), depth: 0, where: whereOf(fn, nameOf(fn.addr)) })) };
   }
-  if (modules) return moduleRows(shown, nameOf, flipped, modules);
+  if (modules) return moduleTree(shown, nameOf, modules);
   const bare = show === "all" ? bareFiles : show === "yours" ? bareFiles.filter((file) => !LIBRARY_PACKAGE.test(file)) : [];
-  return fileRows(shown, nameOf, flipped, yoursOpen, bare);
+  return fileTree(shown, nameOf, yoursOpen, bare);
+}
+
+/** The rows the sidebar draws: only the open parts of the tree are walked. */
+export function treeRows(tree: FnTree, flipped: ReadonlySet<string>): readonly FnRow[] {
+  switch (tree.kind) {
+    case "flat":
+      return tree.rows;
+    case "groups": {
+      const out: FnRow[] = [];
+      for (const group of tree.groups) {
+        if (!tree.heads) {
+          emitBuilt(group.body(), flipped, group.decorate, out);
+          continue;
+        }
+        const open = openAt(group.path, flipped, group.startsOpen);
+        out.push({ kind: "node", path: group.path, name: group.label, tree: "group", ext: "", depth: 0, count: group.count, open });
+        if (open) emitBuilt(group.body(), flipped, group.decorate, out);
+      }
+      return out;
+    }
+    default: {
+      const unhandled: never = tree;
+      return unhandled;
+    }
+  }
+}
+
+/** The function list as the sidebar draws it: filtered, then as a file or module tree, or sorted flat. */
+export function functionRows(fns: readonly Fn[], options: FnTreeOptions & {
+  /** Groups and folders the user clicked away from how they start. */
+  readonly flipped: ReadonlySet<string>;
+}): readonly FnRow[] {
+  return treeRows(functionTree(fns, options), options.flipped);
 }
 
 export type SourceNode = {
