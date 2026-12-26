@@ -8,10 +8,12 @@ import { adoptLanguage } from "./i18n";
 import { dispatchShortcut } from "./lib/shortcuts";
 import { prepareTarget, type Target } from "./engine/target";
 import { adoptToolchain } from "./engine/toolchain";
+import { startLagRecorder } from "./lib/lag";
 import { startTelemetry } from "./lib/telemetry";
 import { startUpdates } from "./lib/update";
 import { currentSettings } from "./settings/store";
 
+startLagRecorder();
 await adoptLoginShell();
 adoptLanguage(currentSettings().language);
 adoptToolchain();
