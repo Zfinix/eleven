@@ -10,7 +10,7 @@ permissions:
 
 env:
   BUN_VERSION: 1.4.3
-  REA_REF: eleven
+  REA_REF: eleven-7.1
   GPUIX_REF: eleven
   HUSKY: "0"
 

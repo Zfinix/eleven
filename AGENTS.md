@@ -33,7 +33,7 @@ Any ACP agent works through REA (Ghidra headless) and Eleven's own tools.
 
 ## Environment
 
-- REA must be 7.x (our fork's `eleven` branch, for set_code_type and define_c_type). Eleven finds a checkout next to this repo (`../rea`), the copy bundled in Eleven.app, or `ELEVEN_REA`. Older `rea` builds on PATH refuse Ghidra on Apple Silicon.
+- REA must be 7.x (our fork's `eleven-7.1` branch, for set_code_type and define_c_type). Eleven finds a checkout next to this repo (`../rea`), the copy bundled in Eleven.app, or `ELEVEN_REA`. Older `rea` builds on PATH refuse Ghidra on Apple Silicon.
 - REA 7 needs Node 22.23.4+, 24.22.1+ or 26.12.1+. In dev, when the `node` on your login PATH is older or in between, point `ELEVEN_NODE` at a supported one. The bundled app ships its own.
 - Ghidra 12.2 or newer with JDK 25 (REA 7 refuses older), found in `~/.local/share`, `~/Applications` or `GHIDRA_INSTALL_DIR`. The JDK is found automatically; Setup installs both.
 - Android apps read through jadx (never Ghidra); apktool, when installed, gives smali. `.xapk`/`.apks`/`.zip` split bundles open their base APK with the splits beside it.
