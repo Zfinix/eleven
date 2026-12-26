@@ -156,12 +156,16 @@ async function gather(): Promise<Info> {
   const ghidraDir = existing(process.env.GHIDRA_INSTALL_DIR ?? "");
   const javaHome = existing(process.env.JAVA_HOME ?? "");
   const rea = reaProgram();
-  const [rizin, radare2, java, reaV, reaLatest] = await Promise.all([
+  const [rizin, radare2, java, reaV, reaLatest, projects, chats, cache, recordings] = await Promise.all([
     rizinProgram ? rizinVersion(rizinProgram) : Promise.resolve(null),
     radare2Program ? rizinVersion(radare2Program) : Promise.resolve(null),
     javaHome ? javaVersion(javaHome) : Promise.resolve(null),
     rea ? reaVersion(rea) : Promise.resolve(null),
     latestRelease("Zfinix/rea"),
+    folderBytes(PROJECTS_DIR),
+    folderBytes(THREADS_DIR),
+    folderBytes(cacheDir()),
+    folderBytes(RECORDINGS_DIR),
   ]);
   const reaState = (): ReaState => {
     if (!rea) return { kind: "missing" };
@@ -173,13 +177,7 @@ async function gather(): Promise<Info> {
     java: { path: javaHome, version: java },
     rea: { version: reaV, state: reaState() },
     lldb: findLldbDap(),
-    sizes: {
-      projects: folderBytes(PROJECTS_DIR),
-      apps: projectCount(),
-      chats: folderBytes(THREADS_DIR),
-      cache: folderBytes(cacheDir()),
-      recordings: folderBytes(RECORDINGS_DIR),
-    },
+    sizes: { projects, apps: projectCount(), chats, cache, recordings },
     app: appUpdate(),
     remembered: rememberedAnswerProjects(),
   };

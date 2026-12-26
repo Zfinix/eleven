@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import { prepareTarget, type Target } from "../engine/target";
@@ -31,12 +32,12 @@ export function bundleExecutable(app: string): string | null {
   }
 }
 
-function scan(dir: string, depth: number, found: string[]): void {
+async function scan(dir: string, depth: number, found: string[]): Promise<void> {
   if (depth > MAX_DEPTH || found.length >= MAX_FILES) return;
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (/\.metallib$/i.test(entry.name) || MODEL_FILE.test(entry.name)) found.push(path);
-    else if (entry.isDirectory() && !entry.isSymbolicLink()) scan(path, depth + 1, found);
+    else if (entry.isDirectory() && !entry.isSymbolicLink()) await scan(path, depth + 1, found);
     if (found.length >= MAX_FILES) return;
   }
 }
@@ -50,13 +51,26 @@ function objcName(name: string): string {
 export class LiveSource implements GpuSource {
   readonly live = true;
   private readonly app: string | null;
-  private readonly files: readonly string[];
+  private found: Promise<readonly string[]> | null = null;
 
   constructor(private readonly target: Target) {
     this.app = appRoot(target.original);
+  }
+
+  /** The app's shaders and models, looked for the first time they're asked for and off the window's thread. */
+  private files(): Promise<readonly string[]> {
+    this.found ??= this.scanApp();
+    return this.found;
+  }
+
+  private async scanApp(): Promise<readonly string[]> {
     const found: string[] = [];
-    if (this.app) scan(join(this.app, "Contents"), 0, found);
-    this.files = found.length > 0 ? found : [target.original];
+    try {
+      if (this.app) await scan(join(this.app, "Contents"), 0, found);
+    } catch {
+      return [this.target.original];
+    }
+    return found.length > 0 ? found : [this.target.original];
   }
 
   executable(): Promise<string> {
@@ -74,8 +88,9 @@ export class LiveSource implements GpuSource {
   }
 
   private async readLibraries(): Promise<readonly ShaderLibrary[]> {
-    const metal = await Promise.all(this.files.filter((file) => /\.metallib$/i.test(file)).map(readMetalLibrary));
-    const compute = await Promise.all(this.files.filter((file) => !/\.metallib$/i.test(file) && !MODEL_FILE.test(file) && statSync(file).isFile()).map(async (file) => {
+    const files = await this.files();
+    const metal = await Promise.all(files.filter((file) => /\.metallib$/i.test(file)).map(readMetalLibrary));
+    const compute = await Promise.all(files.filter((file) => !/\.metallib$/i.test(file) && !MODEL_FILE.test(file) && statSync(file).isFile()).map(async (file) => {
       const libs = await readComputeLibraries(file);
       for (const lib of libs) this.sources.set(lib.name, file);
       return libs;
@@ -103,7 +118,7 @@ export class LiveSource implements GpuSource {
   }
 
   async listModels(): Promise<readonly ModelInfo[]> {
-    const models = this.files.filter((file) => MODEL_FILE.test(file) && (statSync(file).isFile() || /\.mlmodelc$/i.test(file)));
+    const models = (await this.files()).filter((file) => MODEL_FILE.test(file) && (statSync(file).isFile() || /\.mlmodelc$/i.test(file)));
     return Promise.all(models.map(readModel));
   }
 

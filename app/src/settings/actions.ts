@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { deleteThread, listThreads } from "../chat/history";
@@ -18,11 +19,13 @@ export function cacheDir(): string {
   return currentSettings().cacheDir || DEFAULT_CACHE_DIR;
 }
 
-export function folderBytes(path: string): number {
+/** Measured without blocking the window, since the cache can hold thousands of files. */
+export async function folderBytes(path: string): Promise<number> {
   try {
-    const info = statSync(path);
+    const info = await stat(path);
     if (!info.isDirectory()) return info.size;
-    return readdirSync(path).reduce((sum, name) => sum + folderBytes(join(path, name)), 0);
+    const sizes = await Promise.all((await readdir(path)).map((name) => folderBytes(join(path, name))));
+    return sizes.reduce((sum, size) => sum + size, 0);
   } catch {
     return 0;
   }
