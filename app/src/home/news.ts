@@ -27,6 +27,27 @@ export type News = {
 /** Newest first; the card opens on the first one. */
 export const NEWS: readonly [News, ...News[]] = [
   {
+    id: "no-java",
+    title: "news.noJava.title",
+    body: "news.noJava.body",
+    art: { kind: "logos", files: ["engines/rizin.svg", "engines/ghidra.png"] },
+    action: { kind: "settings", label: "news.noJava.action", page: "engines" },
+  },
+  {
+    id: "smooth",
+    title: "news.smooth.title",
+    body: "news.smooth.body",
+    art: { kind: "logos", files: ["icons/bolt.svg"] },
+    action: { kind: "none" },
+  },
+  {
+    id: "signatures-search",
+    title: "news.signatures.title",
+    body: "news.signatures.body",
+    art: { kind: "logos", files: ["icons/search.svg"] },
+    action: { kind: "none" },
+  },
+  {
     id: "engines",
     title: "news.engines.title",
     body: "news.engines.body",
