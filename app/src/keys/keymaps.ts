@@ -43,6 +43,7 @@ export const ELEVEN_KEYS: Readonly<Record<CommandId, Combo>> = {
   stop: "",
   settings: "cmd-,",
   patch: "shift-cmd-b",
+  signature: "y",
   debug: "cmd-r",
   continue: "ctrl-cmd-y",
   stepOver: "f6",

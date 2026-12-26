@@ -7,6 +7,7 @@ import { adoptLoginShell } from "../src/agents/detect";
 import { rea } from "../src/engine/rea";
 import { prepareTarget } from "../src/engine/target";
 import { adoptToolchain } from "../src/engine/toolchain";
+import { errorMessage } from "../src/lib/guards";
 import { loadProgram } from "../src/workbench/program";
 
 function ghidraBinary(os: string, match: (name: string) => boolean): string {
@@ -14,6 +15,16 @@ function ghidraBinary(os: string, match: (name: string) => boolean): string {
   const file = existsSync(dir) ? readdirSync(dir).find(match) : undefined;
   if (!file) throw new Error(`no binary found in ${dir} to test with`);
   return join(dir, file);
+}
+
+/** Bun's `expect(promise).rejects` stops seeing replies from a worker after the first, so the refusal is caught by hand. */
+async function refusal(work: Promise<unknown>): Promise<string> {
+  try {
+    await work;
+    return "";
+  } catch (err) {
+    return errorMessage(err);
+  }
 }
 
 beforeAll(async () => {
@@ -31,5 +42,5 @@ test("C types: Ghidra adds a struct, places it at an address, and refuses C it c
   if (!at) throw new Error("need a data segment to place the struct in");
   const placed = await rea.tool(program.path, "define_c_type", { declaration: "struct eleven_pair { int first; int second; };", address: at });
   expect(placed).toMatchObject({ name: "eleven_pair", size: 8, address: at.toLowerCase() });
-  await expect(define("struct broken { int x", null)).rejects.toThrow("Could not read that C");
+  expect(await refusal(define("struct broken { int x", null))).toContain("Could not read that C");
 }, 600_000);

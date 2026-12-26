@@ -4,8 +4,8 @@ import { bundleExecutable } from "../gpu/live";
 import { DEBUG_ACTIONS, debugControl, isDebugAction, startDebugging } from "../debug/live";
 import { describeFindings, listRuns, readGpuRun } from "../gpu/trace";
 import type { Chat } from "../chat/useChat";
-import { loadProcedures, type Procedure } from "../engine/procedures";
-import { DALVIK, jadxProcedures } from "../engine/jadx";
+import type { Procedure } from "../engine/procedures";
+import { engineCode, engineProcedures } from "../engine/engineRead";
 import { cTypeName } from "../engine/cTypes";
 import { searchProjects } from "../engine/searchProjects";
 import { parseCrash, placeFrames } from "../engine/crash";
@@ -53,6 +53,7 @@ function marks(project: Project, procedures: readonly Procedure[]): string {
     ...[...project.comments].map(([addr, comment]) => `comment at ${addr}: ${comment}${basis(project, "comments", addr)}`),
     ...[...project.types].map(([addr, type]) => `marked ${addr} as ${describeType(type)}`),
     ...[...project.formats].map(([addr, format]) => `number at ${addr} shown as ${describeFormat(format)}`),
+    ...[...project.signatures].map(([addr, signature]) => `signature of ${nameOf(addr)}: ${signature}${basis(project, "signatures", addr)}`),
     ...pending(project).map((edit) => `waiting for the user's review: ${describeEdit(edit, nameOf, (addr) => procedures.find((p) => p.address === addr)?.name ?? addr)}`),
   ];
   const notebook = project.pages.get("notebook");
@@ -67,6 +68,8 @@ function hexAddress(value: string | undefined): string {
 }
 
 const SEARCH_HITS = 25;
+
+const LISTED_FUNCTIONS = 300;
 
 const UNBACKED = " You gave no evidence, so the user sees it marked as a guess. Next time pass the addresses you read in evidence.";
 
@@ -89,12 +92,24 @@ export function bridgeHandler(chat: () => Chat): (tool: BridgeTool, args: Readon
     const target = chat().target;
     if (!target) throw new Error("No file is open in Eleven. Ask the user to open one.");
     const id = projectId(target);
-    const procedures = target.arch === DALVIK ? await jadxProcedures(target.path, id) : await loadProcedures(target.path, id);
+    const procedures = await engineProcedures(target);
     switch (tool) {
       case "open_function": {
         const fn = find(procedures, loadProject(id), args.function ?? "");
         chat().thread.openFunction(fn.name);
         return `Showing ${fn.name} (${fn.address}) to the user.`;
+      }
+      case "list_functions": {
+        const project = loadProject(id);
+        const wanted = (args.match ?? "").trim().toLowerCase();
+        const rows = procedures.map((p) => `${p.address} ${project.names.get(p.address) ?? p.name}`).filter((row) => !wanted || row.toLowerCase().includes(wanted));
+        const shown = rows.slice(0, LISTED_FUNCTIONS);
+        return rows.length > shown.length ? `${shown.join("\n")}\n${rows.length - shown.length} more. Narrow it with match.` : shown.join("\n") || "No function matches that.";
+      }
+      case "read_function": {
+        const fn = find(procedures, loadProject(id), args.function ?? "");
+        const view = args.view === "assembly" ? "assembly" : "pseudocode";
+        return `${loadProject(id).names.get(fn.address) ?? fn.name} (${fn.address}), ${view}:\n${await engineCode(target, fn, view)}`;
       }
       case "current_view": {
         const view = currentView();
@@ -141,6 +156,12 @@ export function bridgeHandler(chat: () => Chat): (tool: BridgeTool, args: Readon
         if (!(args.address ?? "").trim()) return saved;
         const address = hexAddress(args.address);
         return `${saved} ${agentEdit(id, by, "ctypeAt", address, name, `Reading ${address} as ${name}.`, args.evidence)}`;
+      }
+      case "set_signature": {
+        const fn = find(procedures, loadProject(id), args.function ?? "");
+        const signature = (args.signature ?? "").trim().replace(/;$/, "");
+        if (signature && !signature.includes("(")) throw new Error("Give a C prototype, like int check_key(char *key, size_t length).");
+        return agentEdit(id, by, "signatures", fn.address, signature || null, signature ? `Gave ${fn.name} the signature ${signature}.` : `Put ${fn.name} back to Ghidra's signature.`, args.evidence);
       }
       case "set_number_format": {
         const address = hexAddress(args.address);

@@ -284,6 +284,7 @@ export function jdkLocations(engines: string): readonly (readonly [parent: strin
       return [
         [engines, "Contents/Home"],
         ["/Library/Java/JavaVirtualMachines", "Contents/Home"],
+        ["/opt/homebrew/Cellar/openjdk@25", "libexec/openjdk.jdk/Contents/Home"],
         ["/opt/homebrew/Cellar/openjdk@21", "libexec/openjdk.jdk/Contents/Home"],
         ["/opt/homebrew/Cellar/openjdk", "libexec/openjdk.jdk/Contents/Home"],
         ["/usr/local/Cellar/openjdk", "libexec/openjdk.jdk/Contents/Home"],

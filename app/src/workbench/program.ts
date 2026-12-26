@@ -8,6 +8,7 @@ import { loadDossier } from "../engine/dossier";
 import { loadProject, projectId } from "../engine/project";
 import { codeUsingString, hexRows, programSegments, programStrings } from "./layout";
 import { parseReaCallPath } from "../engine/callPath";
+import { instructionPage } from "../engine/instructions";
 import type { Fn, Program, TableRow } from "./model";
 import { forgetProcedures, loadProcedures, type Procedure } from "../engine/procedures";
 import { activeBackend, activeEngine, rizinInstalled } from "../analysis/engines";
@@ -19,6 +20,7 @@ const HEX_BYTES = 256;
 const CODE_USING_LIMIT = 12;
 
 const LOG_WIDTH = 37;
+const INSTRUCTION_PAGE = 200;
 
 /** A project's C types for Ghidra to add again on reopening: declarations first, then each placement with its declaration. */
 function savedCTypes(id: string): () => SavedCTypes {
@@ -32,6 +34,11 @@ function savedCTypes(id: string): () => SavedCTypes {
       }),
     };
   };
+}
+
+/** The signatures saved in a project, to set again when the engine reopens the file. */
+function savedSignatures(id: string): () => readonly (readonly [string, string])[] {
+  return () => [...loadProject(id).signatures];
 }
 
 /** The types saved in a project, in the order they were set, to mark again when the engine reopens the file. */
@@ -184,6 +191,7 @@ async function loadProgramRea(target: Target): Promise<Program> {
   const opened: Opened = { path: target.path, sha256, format: "", architecture: target.arch };
   rea.replayOn(target.path, savedTypes(sha256));
   rea.replayCTypesOn(target.path, savedCTypes(sha256));
+  rea.replaySignaturesOn(target.path, savedSignatures(sha256));
   const procedures = await timed(log, "list_procedures", () => loadProcedures(target.path, sha256));
   const functions: readonly Fn[] = procedures
     .filter((p) => p.kind !== "External")
@@ -222,6 +230,14 @@ async function loadProgramRea(target: Target): Promise<Program> {
     codeUsing: (addr) => timed(log, `xrefs ${addr}`, () => codeUsingString(target.path, addr, CODE_USING_LIMIT)),
     defineCType: async (declaration, at) => {
       await timed(log, `define_c_type${at ? ` ${at}` : ""}`, () => rea.defineCType(target.path, declaration, at));
+      await forgetCode(sha256);
+    },
+    searchInstructions: async (query, cursor) => {
+      const result = await timed(log, `search_instructions ${Object.values(query).join(" ")}`, () => rea.tool(target.path, "search_instructions", { ...query, limit: INSTRUCTION_PAGE, ...(cursor ? { cursor } : {}) }));
+      return instructionPage(result);
+    },
+    setSignature: async (addr, signature) => {
+      await timed(log, `annotate_native_function ${addr}`, () => rea.setSignature(target.path, addr, signature));
       await forgetCode(sha256);
     },
     callPath: async (from, to) => parseReaCallPath(await timed(log, `trace_call_path ${from} ${to}`, () => rea.tool(target.path, "trace_call_path", { start: from, goal: to, direction: "forward" }))),

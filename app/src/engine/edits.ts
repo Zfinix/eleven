@@ -6,7 +6,7 @@ import { describeType } from "./codeTypes";
 import { describeFormat } from "./operands";
 import type { BlockGroup, Project } from "./project";
 
-export const EDIT_FIELDS = ["names", "notes", "comments", "colors", "bookmarks", "patches", "groups", "types", "formats", "breakpoints", "ctypes", "ctypeAt", "pages"] as const;
+export const EDIT_FIELDS = ["names", "notes", "comments", "colors", "bookmarks", "patches", "groups", "types", "formats", "breakpoints", "ctypes", "ctypeAt", "signatures", "pages"] as const;
 
 export type EditField = (typeof EDIT_FIELDS)[number];
 
@@ -87,6 +87,7 @@ export function fieldMap(project: Project, field: EditField): ReadonlyMap<string
     case "breakpoints":
     case "ctypes":
     case "ctypeAt":
+    case "signatures":
     case "pages":
       return project[field];
     case "bookmarks":
@@ -114,6 +115,7 @@ function withField(project: Project, field: EditField, map: ReadonlyMap<string, 
     case "breakpoints":
     case "ctypes":
     case "ctypeAt":
+    case "signatures":
     case "pages":
       return { ...project, [field]: map };
     case "bookmarks":
@@ -248,6 +250,8 @@ export function describeEdit(edit: Edit, nameOf: (addr: string) => string, origi
       return after === null ? `Removed the C type ${key}` : before === null ? `Wrote the C type ${key}` : `Changed the C type ${key}`;
     case "ctypeAt":
       return after === null ? `Took the C type off ${key}` : `Read ${key} as ${after}`;
+    case "signatures":
+      return after === null ? `Put the signature of ${key} back to Ghidra's` : `Gave ${key} the signature ${after}`;
     case "pages":
       return after === null ? `Cleared the ${key}` : `Wrote in the ${key}`;
     default: {

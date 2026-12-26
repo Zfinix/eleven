@@ -12,6 +12,7 @@ import { CODE_LANGUAGES, type CodeLanguage, useSettings } from "../settings/stor
 import { RewriteView } from "./RewriteView";
 import { CodeLines } from "./CodeLines";
 import { DebugView } from "./DebugView";
+import { InstructionsView } from "./InstructionsView";
 import { PathView } from "./PathView";
 import { SecondOpinion } from "./SecondOpinion";
 import { CTypesView } from "./CTypesView";
@@ -204,6 +205,8 @@ function Body({ tab }: { readonly tab: Tab | undefined }): ReactElement {
       return <DebugView />;
     case "path":
       return <PathView from={tab.from} to={tab.to} />;
+    case "instructions":
+      return <InstructionsView query={tab.query} />;
     case "second":
       return <SecondOpinion addr={tab.addr} />;
     case "ctypes":

@@ -3,14 +3,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { reaLaunch } from "../engine/rea";
-import { enginesDir, findGhidra, ghidraVersion, jdkVersion } from "../engine/toolchain";
+import { enginesDir, findGhidra, ghidraTooOld, ghidraVersion, jdkTooOld, jdkVersion, MIN_GHIDRA, MIN_JAVA } from "../engine/toolchain";
 import { ANALYZE_HEADLESS, cacheRoot, exe, jdkLocations, THIS_DEVICE } from "../lib/platform";
 import { run } from "../lib/process";
 import { newestFirst, versionIn } from "../lib/version";
 import { hasDecompiler } from "./decompiler";
 
 const HOME = homedir();
-const MIN_JAVA = 21;
 
 export type CheckStatus = "checking" | "ok" | "info" | "problem";
 
@@ -39,24 +38,26 @@ function tildify(path: string): string {
 
 export function ghidraHome(): string | null {
   const fromEnv = process.env.GHIDRA_INSTALL_DIR;
-  if (fromEnv && existsSync(join(fromEnv, "support", ANALYZE_HEADLESS))) return fromEnv;
+  if (fromEnv && existsSync(join(fromEnv, "support", ANALYZE_HEADLESS)) && !ghidraTooOld(fromEnv)) return fromEnv;
   return findGhidra();
 }
 
 function ghidraCheck(): Check {
   const home = ghidraHome();
-  if (!home) return { key: "ghidra", status: "problem", title: "Ghidra not found", detail: "Install Ghidra 12 or set GHIDRA_INSTALL_DIR, then restart Eleven." };
+  if (!home) return { key: "ghidra", status: "problem", title: "Ghidra not found", detail: `Install Ghidra ${MIN_GHIDRA} or newer, or set GHIDRA_INSTALL_DIR, then restart Eleven.` };
   const version = versionIn(ghidraVersion(home))?.version;
   const title = version ? `Ghidra ${version}` : "Ghidra";
+  if (ghidraTooOld(home)) return { key: "ghidra", status: "problem", title, detail: `REA needs Ghidra ${MIN_GHIDRA} or newer. Install it in Setup.` };
   if (!hasDecompiler(home)) return { key: "ghidra", status: "problem", title, detail: `${tildify(home)} has no decompiler for ${THIS_DEVICE}, so code won't show. Install Ghidra in Setup to build it.` };
   return { key: "ghidra", status: "ok", title, detail: `${tildify(home)} with its decompiler` };
 }
 
 export function jdkHome(): string | null {
   const fromEnv = process.env.JAVA_HOME;
-  if (fromEnv && existsSync(join(fromEnv, "bin", exe("java")))) return fromEnv;
+  const inherited = fromEnv && existsSync(join(fromEnv, "bin", exe("java"))) ? fromEnv : null;
+  if (inherited && !jdkTooOld(inherited)) return inherited;
   const homes = JDK_HOMES.flatMap(([parent, suffix]) => children(parent).map((dir) => join(dir, suffix)));
-  return homes.filter((home) => existsSync(join(home, "bin", exe("java")))).sort(newestFirst(jdkVersion))[0] ?? null;
+  return homes.filter((home) => existsSync(join(home, "bin", exe("java")))).sort(newestFirst(jdkVersion))[0] ?? inherited;
 }
 
 /** Java 8 and older report themselves as 1.x. */

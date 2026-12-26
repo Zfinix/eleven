@@ -39,7 +39,7 @@ export function findGhidraFolder(): Found {
 }
 
 export function findJavaFolder(): Found {
-  return fromEnv("javaHome", "JAVA_HOME", "Install a Java 21 JDK, for example with brew install openjdk@21, or choose its folder here.");
+  return fromEnv("javaHome", "JAVA_HOME", "Install a Java 25 JDK, for example with brew install openjdk@25, or choose its folder here.");
 }
 
 function reaProgram(): string {

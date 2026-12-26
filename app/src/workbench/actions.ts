@@ -23,7 +23,7 @@ type TypeCommand = Extract<CommandId, "markCode" | "markProcedure" | "markData" 
 
 type FormatCommand = Extract<CommandId, "showHex" | "showDecimal" | "showCharacter" | "showOffset" | "showAddress">;
 
-export type KeyedCommand = Extract<CommandId, "rename" | "xrefs" | "comment" | "bookmark"> | TypeCommand | FormatCommand;
+export type KeyedCommand = Extract<CommandId, "rename" | "xrefs" | "comment" | "bookmark" | "signature"> | TypeCommand | FormatCommand;
 
 /** The shortcut a command has in the keymap you chose, as keycaps. */
 export function hint(id: KeyedCommand): string {
@@ -101,6 +101,10 @@ export function startRename(b: Bench, addr: string): void {
   b.wb.patch({ renaming: addr, renameDraft: b.nameOf(addr) });
 }
 
+export function startSignature(b: Bench, fn: string): void {
+  b.wb.patch({ signing: fn, signatureDraft: "", paletteOpen: false });
+}
+
 export function startComment(b: Bench, addr: string): void {
   b.wb.patch({ commenting: addr, commentDraft: b.wb.s.comments.get(addr) ?? "" });
 }
@@ -155,6 +159,8 @@ function targetOf(b: Bench, subject: Subject): TabTarget | null {
           return { kind: "debug" };
         case "path":
           return { kind: "path", from: tab.from, to: tab.to };
+        case "instructions":
+          return { kind: "instructions", query: tab.query };
         case "second":
           return { kind: "second", addr: tab.addr };
         case "ctypes":
@@ -284,7 +290,7 @@ function functionGroups(b: Bench, addr: string): readonly (readonly MenuEntry[])
         if (addr !== b.focusAddr) b.openFn(addr, false);
         b.wb.reveal("inspector");
       }, hint("comment")),
-      later(t("workbench.menu.editSignature"), "Y"),
+      b.program.setSignature ? action(t("workbench.menu.editSignature"), "tag", () => startSignature(b, addr), hint("signature")) : { ...later(t("workbench.menu.editSignature")), unavailable: t("workbench.menu.notThisEngine") },
     ],
     [
       submenu(t("workbench.action.copy"), "copy", [
@@ -325,6 +331,7 @@ function lineGroups(b: Bench, subject: Extract<Subject, { readonly kind: "line" 
   ];
   const edit: MenuEntry[] = [
     ...(target ? [action(t("workbench.menu.rename", { name: word ?? target }), "rename", () => startRename(b, target), hint("rename"))] : []),
+    ...(b.program.setSignature ? [action(t("workbench.menu.editSignature"), "tag", () => startSignature(b, subject.fn), hint("signature"))] : []),
     here
       ? action(commented ? t("workbench.menu.editComment") : t("workbench.menu.commentLine"), "note", () => startComment(b, here), hint("comment"))
       : action(t("workbench.menu.writeNoteOn", { name: b.nameOf(subject.fn) }), "note", () => b.wb.reveal("inspector"), hint("comment")),

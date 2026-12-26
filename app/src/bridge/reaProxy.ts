@@ -2,11 +2,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, type CallToolResult, CallToolResultSchema, ListToolsRequestSchema, type ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
+import { type CallToolRequest, CallToolRequestSchema, type CallToolResult, CallToolResultSchema, ListToolsRequestSchema, type ListToolsResult, type Progress, type Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { reaCallOptions, reaEnv, reaLaunch } from "../engine/rea";
 import { tie } from "../lib/reaper";
 import { hidePaths } from "./privacy";
+import { joinSharedRea, REA_SHARE_ENV } from "./reaShare";
 
 /** REA tools that would write names, comments and bookmarks behind Eleven's back, and the `eleven` tool to use instead. */
 export const ELEVEN_OWNED: ReadonlyMap<string, string> = new Map([
@@ -18,6 +19,8 @@ export const ELEVEN_OWNED: ReadonlyMap<string, string> = new Map([
   ["unset_bookmark", "bookmark"],
   ["set_code_type", "set_code_type"],
   ["define_c_type", "define_c_type"],
+  ["define_native_data_types", "define_c_type"],
+  ["annotate_native_function", "rename_function, add_comment or set_signature"],
 ]);
 
 function refusal(tool: string, instead: string): CallToolResult {
@@ -28,32 +31,62 @@ function env(): Record<string, string> {
   return { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), ...reaEnv() };
 }
 
-/** REA for agents: every tool passes through except the ones whose changes belong in Eleven's project. */
-export async function runReaProxy(): Promise<void> {
+type Backend = {
+  readonly instructions: string | undefined;
+  readonly version: string;
+  readonly list: () => Promise<readonly Tool[]>;
+  readonly call: (params: CallToolRequest["params"], signal: AbortSignal, onprogress: (progress: Progress) => void) => Promise<unknown>;
+  readonly close: () => Promise<void>;
+};
+
+/** The window's REA when Eleven is open, so agents share its one Ghidra. */
+async function sharedBackend(): Promise<Backend | null> {
+  const path = process.env[REA_SHARE_ENV];
+  const shared = path ? await joinSharedRea(path) : null;
+  if (!shared) return null;
+  const families = process.env.REA_MCP_TOOL_FAMILIES ?? "";
+  return {
+    instructions: undefined,
+    version: "shared",
+    list: () => shared.list(families),
+    call: shared.call,
+    close: async () => shared.close(),
+  };
+}
+
+/** A REA of this proxy's own, for agents started outside a window. */
+async function ownBackend(): Promise<Backend> {
   const { command, args } = reaLaunch();
   const rea = new Client({ name: "eleven", version: "0.1.0" });
   const transport = new StdioClientTransport({ command, args: [...args], env: env(), stderr: "inherit" });
   await rea.connect(transport);
   tie(transport.pid ?? undefined);
-  const instructions = rea.getInstructions();
+  return {
+    instructions: rea.getInstructions(),
+    version: rea.getServerVersion()?.version ?? "0",
+    list: async () => (await rea.listTools()).tools,
+    call: (params, signal, onprogress) => rea.callTool(params, undefined, { signal, ...reaCallOptions(), onprogress }),
+    close: () => rea.close(),
+  };
+}
+
+/** REA for agents: every tool passes through except the ones whose changes belong in Eleven's project. */
+export async function runReaProxy(): Promise<void> {
+  const rea = (await sharedBackend()) ?? (await ownBackend());
   const server = new Server(
-    { name: "rea", version: rea.getServerVersion()?.version ?? "0" },
-    { capabilities: { tools: {} }, ...(instructions ? { instructions } : {}) },
+    { name: "rea", version: rea.version },
+    { capabilities: { tools: {} }, ...(rea.instructions ? { instructions: rea.instructions } : {}) },
   );
-  server.setRequestHandler(ListToolsRequestSchema, async (request): Promise<ListToolsResult> => {
-    const listed = await rea.listTools(request.params);
-    return { ...listed, tools: listed.tools.filter((tool) => !ELEVEN_OWNED.has(tool.name)) };
+  server.setRequestHandler(ListToolsRequestSchema, async (): Promise<ListToolsResult> => {
+    const tools = await rea.list();
+    return { tools: tools.filter((tool) => !ELEVEN_OWNED.has(tool.name)) };
   });
   server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
     const instead = ELEVEN_OWNED.get(request.params.name);
     if (instead) return refusal(request.params.name, instead);
     const token = request.params._meta?.progressToken;
-    const result = await rea.callTool(request.params, undefined, {
-      signal: extra.signal,
-      ...reaCallOptions(),
-      onprogress: (progress) => {
-        if (token !== undefined) void extra.sendNotification({ method: "notifications/progress", params: { ...progress, progressToken: token } });
-      },
+    const result = await rea.call({ name: request.params.name, ...(request.params.arguments ? { arguments: request.params.arguments } : {}) }, extra.signal, (progress) => {
+      if (token !== undefined) void extra.sendNotification({ method: "notifications/progress", params: { ...progress, progressToken: token } });
     });
     const parsed = CallToolResultSchema.safeParse(JSON.parse(hidePaths(JSON.stringify(result))));
     return parsed.success ? parsed.data : { content: [{ type: "text", text: hidePaths(JSON.stringify(result)) }] };

@@ -33,7 +33,7 @@ mkdir -p "$out/bin" "$res" "$cache"
 (cd "$app_dir" && bun build --compile --target=bun-windows-x64 --define process.env.NODE_ENV='"production"' \
   --windows-icon=script/Eleven.ico --windows-hide-console \
   --windows-title=Eleven --windows-version="$version.0" \
-  src/bundled.ts --outfile "$out/bin/Eleven.exe" > /dev/null)
+  src/bundled.ts src/engine/reaThread.ts --outfile "$out/bin/Eleven.exe" > /dev/null)
 cp -R "$app_dir/assets" "$res/assets"
 cp -R "$app_dir/skills" "$res/skills"
 cp -R "$app_dir/locales" "$res/locales"

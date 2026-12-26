@@ -24,7 +24,7 @@ import { Shell } from "../Shell";
 import { Toast } from "../components/Toast";
 import { prepareTarget, type Target } from "../engine/target";
 import { CommentBar, LabelBar, OpeningProgress, UndoToast, useSubjectCommands } from "./Annotate";
-import { PatchBar, RenameBar } from "./Details";
+import { PatchBar, RenameBar, SignatureBar } from "./Details";
 import { loadDocks, saveDocks } from "./dockOrder";
 import { BottomDock } from "./Tools";
 import { Dock } from "./Dock";
@@ -199,6 +199,36 @@ function useCTypes(program: Program, wb: WorkbenchState): void {
   }, [program]);
 }
 
+/** Hands every signature change in the project to the engine. One the engine refuses, such as a type it doesn't know, is taken back. */
+function useSignatures(program: Program, wb: WorkbenchState): void {
+  useEffect(() => {
+    const sign = program.setSignature;
+    if (!sign || !program.id) return;
+    const queue = new SerialQueue();
+    let applied = loadProject(program.id).signatures;
+    return onProjectChange((id) => {
+      if (id !== program.id) return;
+      const before = applied;
+      const after = loadProject(id).signatures;
+      applied = after;
+      const changed = changedKeys(before, after);
+      if (changed.length === 0) return;
+      void queue.run(async () => {
+        for (const addr of changed) {
+          try {
+            await sign(addr, after.get(addr) ?? null);
+          } catch (err) {
+            updateProject(program.id, (project) => setValue(project, "signatures", addr, before.get(addr) ?? null), null);
+            applied = loadProject(program.id).signatures;
+            wb.notify(t("workbench.signature.failed", { name: addr, error: errorMessage(err) }), null);
+          }
+        }
+        wb.reread();
+      });
+    });
+  }, [program]);
+}
+
 /** Hands every type change in the project (yours, undo, redo) to the engine, then has open views read the code again. */
 function useRetyping(program: Program, wb: WorkbenchState): void {
   useEffect(() => {
@@ -277,6 +307,7 @@ function useBenchValue(program: Program, onBack: () => void, openTarget: (target
   const focusAddr = tab?.kind === "fn" ? tab.addr : (program.functions.find((f) => f.name === "entry")?.addr ?? fallback);
   useRetyping(program, wb);
   useCTypes(program, wb);
+  useSignatures(program, wb);
   const functions = useMemo(() => withTypes(program.functions, s.types), [program, s.types]);
   const shown = useMemo(() => (functions === program.functions ? program : { ...program, functions }), [program, functions]);
   const byAddr = useMemo(() => new Map(functions.map((f) => [f.addr, f.name])), [functions]);
@@ -360,6 +391,7 @@ function Editor({ problem, since }: { readonly problem: OpenProblem | null; read
             {since !== null && <OpeningProgress since={since} />}
           </div>
           {s.renaming && codeTab && <RenameBar addr={s.renaming} />}
+          {s.signing && codeTab && <SignatureBar addr={s.signing} />}
           {s.patching && codeTab && <PatchBar addr={s.patching} />}
           {s.commenting && codeTab && <CommentBar addr={s.commenting} />}
           {s.labelling && codeTab && <LabelBar fn={s.labelling.fn} start={s.labelling.start} />}

@@ -8,7 +8,7 @@ import { pathSetting } from "../settings/store";
 import { listOf, type PlainId, t, thisDevice } from "../i18n";
 import { errorMessage, isRecord } from "../lib/guards";
 import { engineArrived } from "../analysis/engines";
-import { adoptToolchain, enginesDir } from "../engine/toolchain";
+import { adoptToolchain, enginesDir, ghidraTooOld, MIN_GHIDRA } from "../engine/toolchain";
 import { OS, unzip } from "../lib/platform";
 import { ghidraHome, javaCheck, jdkHome } from "./checks";
 import { buildDecompiler, hasDecompiler } from "./decompiler";
@@ -18,7 +18,7 @@ const BREW_PATHS = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] as const;
 const RIZIN_PATHS = ["/opt/homebrew/bin/rizin", "/usr/local/bin/rizin"] as const;
 const GHIDRA_RELEASE = "https://api.github.com/repos/NationalSecurityAgency/ghidra/releases/latest";
 const ADOPTIUM_OS: Readonly<Record<typeof OS, string>> = { mac: "mac", linux: "linux", windows: "windows" };
-const TEMURIN = `https://api.adoptium.net/v3/binary/latest/21/ga/${ADOPTIUM_OS[OS]}/${process.arch === "arm64" ? "aarch64" : "x64"}/jdk/hotspot/normal/eclipse`;
+const TEMURIN = `https://api.adoptium.net/v3/binary/latest/25/ga/${ADOPTIUM_OS[OS]}/${process.arch === "arm64" ? "aarch64" : "x64"}/jdk/hotspot/normal/eclipse`;
 
 export type EngineId = "rizin" | "ghidra" | "java";
 
@@ -45,8 +45,8 @@ export type Engine = {
 
 export const ENGINES: readonly Engine[] = [
   { id: "rizin", name: "Rizin", tag: "setup.engine.rizin.tag", megabytes: 38, about: "setup.engine.rizin", logo: "rizin.svg", needs: ["rizin"] },
-  { id: "ghidra", name: "Ghidra 12.1", tag: null, megabytes: 512, about: "setup.engine.ghidra", logo: "ghidra.png", needs: ["ghidra", "java"] },
-  { id: "java", name: "Java 21", tag: null, megabytes: 196, about: "setup.engine.java", logo: "java.svg", needs: ["java"] },
+  { id: "ghidra", name: "Ghidra 12.2", tag: null, megabytes: 512, about: "setup.engine.ghidra", logo: "ghidra.png", needs: ["ghidra", "java"] },
+  { id: "java", name: "Java 25", tag: null, megabytes: 196, about: "setup.engine.java", logo: "java.svg", needs: ["java"] },
 ];
 
 export function engineNames(ids: readonly EngineId[]): string {
@@ -91,6 +91,7 @@ export function detectEngine(id: EngineId): Found {
     case "ghidra": {
       const home = ghidraHome();
       if (!home) return { found: false, where: "" };
+      if (ghidraTooOld(home)) return { found: false, where: tilde(home), repair: t("setup.engine.tooOld", { version: MIN_GHIDRA }) };
       return hasDecompiler(home) ? { found: true, where: tilde(home) } : { found: false, where: tilde(home), repair: t("setup.engine.repairNeeded", { device: thisDevice() }) };
     }
     case "java": {
@@ -176,7 +177,7 @@ async function downloadTo(id: EngineId, url: string, file: string): Promise<void
   }
 }
 
-/** Temurin's Java 21 JDK, straight from Adoptium into Eleven's own folder: no Homebrew, no password. */
+/** Temurin's Java 25 JDK, straight from Adoptium into Eleven's own folder: no Homebrew, no password. */
 async function installJava(): Promise<void> {
   const dir = enginesDir();
   mkdirSync(dir, { recursive: true });
@@ -195,7 +196,8 @@ async function installJava(): Promise<void> {
 async function installGhidra(): Promise<void> {
   if (javaCheck().status !== "ok") await startInstall("java");
   if (javaCheck().status !== "ok") throw new Error(t("setup.error.javaMissing"));
-  if (!ghidraHome()) await downloadGhidra();
+  const found = ghidraHome();
+  if (!found || ghidraTooOld(found)) await downloadGhidra();
   const home = ghidraHome();
   if (!home) throw new Error(t("setup.error.unpack"));
   if (hasDecompiler(home)) return;

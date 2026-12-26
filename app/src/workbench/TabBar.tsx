@@ -38,6 +38,8 @@ function useLook(tab: Tab): Look {
       return { title: t("workbench.chrome.debugger"), icon: "debug", iconColor: null };
     case "path":
       return { title: t("workbench.path.tab", { to: nameOf(tab.to) }), icon: "references", iconColor: null };
+    case "instructions":
+      return { title: tab.query, icon: "search", iconColor: null };
     case "second":
       return { title: t("workbench.second.tab", { name: nameOf(tab.addr) }), icon: "split", iconColor: null };
     case "ctypes":

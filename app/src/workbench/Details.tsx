@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactElement } from "react";
 
 import { useTheme } from "../theme";
 import { useLoaded } from "../lib/useLoaded";
-import { YOU } from "../engine/edits";
+import { setValue, YOU } from "../engine/edits";
+import { signatureIn } from "../engine/signatures";
 import { loadProject, onProjectChange, updateProject } from "../engine/project";
 import type { Refs } from "./model";
 import { goTo, subjectMenu } from "./actions";
@@ -157,6 +158,42 @@ export function RenameBar({ addr }: { readonly addr: string }): ReactElement {
         <div style={{ color: p.muted, fontSize: 12, whiteSpace: "nowrap" }}>{t("workbench.details.renameNote")}</div>
       </div>
       {problem && <div role="alert" style={{ color: p.error, fontSize: 12 }}>{problem}</div>}
+    </div>
+  );
+}
+
+/** The inline signature strip under the editor: a C prototype for the function, which Ghidra uses for its parameters. */
+export function SignatureBar({ addr }: { readonly addr: string }): ReactElement {
+  const { p } = useTheme();
+  const { wb, program, nameOf } = useBench();
+  const [focused, setFocused] = useState(true);
+  const saved = loadProject(program.id).signatures.get(addr) ?? null;
+  useEffect(() => {
+    if (saved || wb.s.signatureDraft) return;
+    let live = true;
+    void (async (): Promise<void> => {
+      const found = signatureIn(await program.code(addr, "pseudo").catch(() => ""));
+      if (live && found) wb.patch({ signatureDraft: found });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [addr]);
+  const close = (): void => wb.patch({ signing: null, signatureDraft: "" });
+  const set = (signature: string | null): void => {
+    close();
+    if (signature === saved) return;
+    updateProject(program.id, (project) => setValue(project, "signatures", addr, signature), YOU);
+  };
+  const save = (): void => set(wb.s.signatureDraft.trim() || null);
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8, paddingTop: 8, paddingBottom: 8, paddingLeft: 12, paddingRight: 12, borderTopWidth: 1, borderColor: p.fill, backgroundColor: p.raised }}>
+      <div style={{ color: p.muted, whiteSpace: "nowrap" }}>{t("workbench.signature.of", { name: nameOf(addr) })}</div>
+      <input {...TYPING} autoFocus value={wb.s.signatureDraft} placeholder="int f(struct session *s, unsigned mask)" aria-label={t("workbench.signature.field")} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onChange={(e) => wb.patch({ signatureDraft: e.value ?? "" })} onSubmit={save} style={{ flexGrow: 1, height: 28, paddingLeft: 10, paddingRight: 10, borderRadius: 7, backgroundColor: p.deep, fontSize: 12.5, color: p.text, ...MONO_STYLE, ...fieldLook(p, focused, false) }} />
+      <TextButton label={t("workbench.save")} tone="primary" onClick={save} />
+      {saved && <TextButton label={t("workbench.signature.reset")} tone="outline" onClick={() => set(null)} />}
+      <TextButton label={t("workbench.cancel")} tone="ghost" onClick={close} />
+      <div style={{ color: p.muted, fontSize: 12, whiteSpace: "nowrap" }}>{t("workbench.signature.note")}</div>
     </div>
   );
 }

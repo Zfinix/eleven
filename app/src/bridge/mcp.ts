@@ -49,6 +49,14 @@ export async function runMcp(): Promise<void> {
     description: "Show a function in the user's Eleven window (code canvas and workbench). Use it whenever you start discussing a function, so the user sees what you see.",
     inputSchema: { function: z.string().describe("Function name like entry or FUN_100001234, or its address like 0x100001234") },
   }, ({ function: fn }) => run("open_function", { function: fn }));
+  server.registerTool("list_functions", {
+    description: "List the open file's functions, address and name, as Eleven reads them. Pass match to filter by part of a name. Cheaper than REA's list_procedures, which may start a slower engine.",
+    inputSchema: { match: z.string().optional().describe("Part of a function name, like license or main") },
+  }, ({ match }) => run("list_functions", { match: match ?? "" }));
+  server.registerTool("read_function", {
+    description: "Read one function's pseudocode or assembly with the engine the user's Eleven window already has open. Prefer it over REA's procedure_pseudo_code and procedure_assembly: it is instant and never starts another engine.",
+    inputSchema: { function: z.string().describe("Function name like main or FUN_100001234, or its address like 0x100001234"), view: z.enum(["pseudocode", "assembly"]).optional() },
+  }, (args) => run("read_function", { function: args.function, view: args.view ?? "pseudocode" }));
   server.registerTool("current_view", {
     description: "What the user is looking at right now in Eleven: the file, function, address and view.",
   }, () => run("current_view", {}));
@@ -88,6 +96,10 @@ export async function runMcp(): Promise<void> {
     description: "Write a C type (struct, union, enum or typedef) into the user's Eleven project, and optionally read the bytes at an address as it. Ghidra uses it in pseudocode and the listing, it is kept with the project, and the user can undo it. Saving the same name again replaces the type.",
     inputSchema: { declaration: z.string().describe("One C declaration, like struct header { uint32_t magic; uint16_t version; };"), address: z.string().optional().describe("Hexadecimal address to read as this type, like 0x100008000"), evidence: EVIDENCE },
   }, (args) => run("define_c_type", { declaration: args.declaration, address: args.address ?? "", evidence: args.evidence ?? "" }));
+  server.registerTool("set_signature", {
+    description: "Set a function's C prototype in the user's Eleven project, so Ghidra's pseudocode uses those parameter types and names. Types it uses must exist: write structs first with define_c_type. The name in the prototype is ignored; rename with rename_function. An empty signature gives Ghidra's own back. The user can undo it.",
+    inputSchema: { function: z.string(), signature: z.string().describe("A C prototype, like int check_key(struct license *key, size_t length)"), evidence: EVIDENCE },
+  }, (args) => run("set_signature", { function: args.function, signature: args.signature, evidence: args.evidence ?? "" }));
   server.registerTool("list_marks", {
     description: "The user's renames, bookmarks, notes and line comments for the open file, plus your suggestions still waiting for review.",
   }, () => run("list_marks", {}));

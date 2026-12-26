@@ -6,7 +6,7 @@ import { onReaStep } from "../engine/rea";
 
 import { TYPING, useCommand } from "../lib/shortcuts";
 import { useTheme } from "../theme";
-import { runCommand } from "./actions";
+import { runCommand, startSignature } from "./actions";
 import { HOVER, MONO_STYLE, TextButton, useBench } from "./parts";
 import { t } from "../i18n";
 
@@ -68,7 +68,7 @@ export function UndoToast(): ReactElement | null {
     const timer = setTimeout(() => wb.patch({ toast: null }), TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast?.seq]);
-  const editing = wb.s.renaming !== null || wb.s.patching !== null || wb.s.commenting !== null || wb.s.labelling !== null;
+  const editing = wb.s.renaming !== null || wb.s.signing !== null || wb.s.patching !== null || wb.s.commenting !== null || wb.s.labelling !== null;
   if (!toast || editing) return null;
   const undo = toast.undo;
   const shadow = { offsetX: 0, offsetY: 12, blurRadius: 30, spreadRadius: 0, color: "rgba(0,0,0,0.4)" };
@@ -105,6 +105,9 @@ export function useSubjectCommands(): void {
   useCommand("showOffset", () => runCommand(bench, "showOffset"));
   useCommand("showAddress", () => runCommand(bench, "showAddress"));
   useCommand("patch", () => bench.wb.patch({ patching: bench.focusAddr, patchDraft: "" }));
+  useCommand("signature", () => {
+    if (bench.program.setSignature) startSignature(bench, bench.focusAddr);
+  });
   useCommand("debug", () => bench.wb.reveal("debug"));
   useCommand("find", () => bench.wb.reveal("find"));
   useCommand("findNext", () => bench.wb.patch({ finding: true, findAt: bench.wb.s.findAt + 1 }));

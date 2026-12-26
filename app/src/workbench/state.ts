@@ -47,6 +47,9 @@ export type UiState = {
   readonly paneDrag: PaneDrag | null;
   readonly renaming: string | null;
   readonly renameDraft: string;
+  /** The function whose signature is being written, and the draft. */
+  readonly signing: string | null;
+  readonly signatureDraft: string;
   readonly patching: string | null;
   readonly patchDraft: string;
   readonly pickerOpen: boolean;
@@ -143,7 +146,7 @@ export function initialState(panes: readonly Pane[], tree: PaneTree = rowOf(pane
   return {
     panes, tree, focus: 0, seq: 10, filter: "", names: new Map(), bookmarks: [], notes: new Map(), trail, trailTimes, at: trail.length - 1,
     sidebarOpen: true, docks, rightOpen: docks.right.length > 0, bottomOpen: false, right: docks.right[0] ?? "agent", bottom: docks.bottom[0] ?? "refs", showBytes: false, linked: false, breakpoints: new Map(), debugPc: null, navClosed: ["functions"], sizes: loadSizes(), resizing: null, paneDrag: null,
-    renaming: null, pathFrom: null, systemPick: false, renameDraft: "", patching: null, patchDraft: "", pickerOpen: false,
+    renaming: null, pathFrom: null, systemPick: false, renameDraft: "", signing: null, signatureDraft: "", patching: null, patchDraft: "", pickerOpen: false,
     paletteOpen: false, paletteQuery: "",
     comments: new Map(), colors: new Map(), types: new Map(), formats: new Map(), revision: 0, selected: null, commenting: null, commentDraft: "", refsOf: null, toast: null,
     lineRange: null, asking: null, finding: false, findQuery: "", findMode: "text", findAt: 0, groups: [], blockPicks: [], labelling: null, labelDraft: "",
@@ -170,6 +173,8 @@ function sameTarget(tab: Tab, target: TabTarget): boolean {
       return tab.kind === "debug";
     case "path":
       return tab.kind === "path" && tab.from === target.from && tab.to === target.to;
+    case "instructions":
+      return tab.kind === "instructions" && tab.query === target.query;
     case "second":
       return tab.kind === "second" && tab.addr === target.addr;
     case "ctypes":
@@ -217,6 +222,8 @@ function freshTab(target: TabTarget, id: string, preview: boolean, view: CodeMod
       return { kind: "debug", id, preview };
     case "path":
       return { kind: "path", id, from: target.from, to: target.to, preview };
+    case "instructions":
+      return { kind: "instructions", id, query: target.query, preview };
     case "second":
       return { kind: "second", id, addr: target.addr, preview };
     case "ctypes":

@@ -37,6 +37,7 @@ export function projectReport(binary: string, project: Project, originalName: (a
   const patches = project.patches.map((patch) => [patch.addr, patch.bytes]);
   const types = [...project.ctypes].map(([name, declaration]) => [`### ${name}`, "", "```c", declaration, "```", ""]).flat();
   const placed = [...project.ctypeAt].map(([addr, name]) => [addr, name]);
+  const signatures = [...project.signatures].map(([addr, signature]) => [addr, project.names.get(addr) ?? originalName(addr), `\`${signature}\``, basis(project, "signatures", addr)]);
   return [
     `# ${binary}`,
     "",
@@ -49,5 +50,6 @@ export function projectReport(binary: string, project: Project, originalName: (a
     ...section("Bookmarks", table(["Address", "Label"], marks)),
     ...section("Patches", table(["Address", "Bytes"], patches)),
     ...section("C types", [...types, ...table(["Address", "Read as"], placed)]),
+    ...section("Signatures", table(["Address", "Function", "Signature", "Set by and evidence"], signatures)),
   ].join("\n");
 }

@@ -8,6 +8,7 @@ import { useChat } from "../src/chat/useChat";
 import { prepareTarget } from "../src/engine/target";
 import { DARK, ThemeContext } from "../src/theme";
 import { adoptToolchain } from "../src/engine/toolchain";
+import { chooseEngine } from "../src/analysis/engines";
 import { Workbench } from "../src/workbench/Workbench";
 
 let ui: TestRoot;
@@ -69,6 +70,7 @@ function clickId(id: number): void {
 beforeAll(async () => {
   await adoptLoginShell();
   adoptToolchain();
+  chooseEngine("ghidra");
   ui = createTestRoot({ width: 1440, height: 900 });
   ui.render(
     <ThemeContext.Provider value={{ p: DARK, appearance: "Dark", setAppearance: () => {} }}>
@@ -86,7 +88,7 @@ test("M1: a binary opens and lists its functions", async () => {
 
 test("M1: clicking a function shows Ghidra pseudocode", async () => {
   click("entry");
-  await settle(() => text().includes("param_2") && text().includes("lVar1"));
+  await settle(() => text().includes("param_2") && /\blVar\d+\b/.test(text()));
 }, 180_000);
 
 test("M1: the assembly view shows instructions", async () => {

@@ -145,6 +145,7 @@ function useActions(): readonly Action[] {
     { section: "function", icon: "copy", label: t("workbench.palette.copyPseudocode"), command: null, run: () => { close(); void (async () => copyText(await program.code(focusAddr, "pseudo")))(); } },
     { section: "function", icon: "download", label: t("workbench.palette.exportPseudocode"), command: null, run: () => exported(exportFunction(program, focusAddr, "pseudo", nameOf(focusAddr))) },
     { section: "function", icon: "download", label: t("workbench.palette.exportAssembly"), command: null, run: () => exported(exportFunction(program, focusAddr, "asm", nameOf(focusAddr))) },
+    ...(program.setSignature ? [{ section: "function", icon: "tag", label: t("workbench.palette.editSignature"), command: "signature", run: () => wb.patch({ paletteOpen: false, signing: focusAddr, signatureDraft: "" }) } as const] : []),
     { section: "function", icon: "hex", label: t("workbench.palette.patch"), command: "patch", run: () => wb.patch({ paletteOpen: false, patching: focusAddr, patchDraft: "" }) },
     { section: "view", icon: "pseudocode", label: t("workbench.view.pseudocode"), command: "pseudo", run: () => { close(); runCommand("pseudo"); } },
     { section: "view", icon: "graph", label: t("workbench.view.graph"), command: "graph", run: () => { close(); runCommand("graph"); } },
@@ -277,6 +278,8 @@ function useGroups(query: string): readonly Group[] {
     ...program.imports.filter((row) => matches(row.a, row.b)).slice(0, MAX_DATA).map((row) => option(`imp:${row.a}:${row.b}`, "imp", "library", row.b, () => { close(); wb.open({ kind: "list", list: "imports" }, false); }, { note: row.a, mono: true })),
     ...program.segments.filter((row) => matches(row.a)).slice(0, MAX_DATA).map((row) => option(`seg:${row.a}`, "seg", "segments", row.a, () => { close(); wb.open({ kind: "list", list: "segments" }, false); }, { note: segmentNote(row.b), addr: row.b.split(" to ")[0] ?? "", mono: true })),
   ];
+  const typed = wb.s.paletteQuery.trim();
+  const instructions = program.searchInstructions && typed.length >= 2 ? [option(`instr:${typed}`, "act", "search", t("workbench.palette.findInstructions", { query: typed }), () => { close(); wb.open({ kind: "instructions", query: typed }, false); }, { note: t("workbench.palette.findInstructionsNote"), mono: true })] : [];
   const elsewhere = hits.map((hit) =>
     option(`elsewhere:${hit.project.id}:${hit.kind}:${hit.addr}`, "fn", hit.kind === "name" ? "function" : hit.kind === "bookmark" ? "bookmark" : "note", hit.text, () => {
       close();
@@ -288,8 +291,8 @@ function useGroups(query: string): readonly Group[] {
     options: actions.filter((a) => a.section === section && matches(a.label)).map((a) => option(`act:${actions.indexOf(a)}`, "act", a.icon, a.label, a.run, { combo: combo(a.command) })),
   }));
   const askGroup = { title: t("workbench.palette.askGroup"), options: asking };
-  const found = [{ title: t("workbench.palette.functions"), options: fns }, { title: t("workbench.palette.data"), options: data }, { title: t("workbench.palette.otherProjects"), options: elsewhere }];
-  const anyFound = [goto, recent, fns, data, elsewhere, ...commands.map((g) => g.options)].some((list) => list.length > 0);
+  const found = [{ title: t("workbench.palette.functions"), options: fns }, { title: t("workbench.palette.data"), options: [...data, ...instructions] }, { title: t("workbench.palette.otherProjects"), options: elsewhere }];
+  const anyFound = [goto, recent, fns, data, instructions, elsewhere, ...commands.map((g) => g.options)].some((list) => list.length > 0);
   if (query && !anyFound) return [];
   return [
     { title: "", options: goto },

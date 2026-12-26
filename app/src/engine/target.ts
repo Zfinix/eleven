@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
@@ -8,6 +7,7 @@ import { isAppStoreEncrypted, unpackDmg, unpackIpa } from "./apple";
 import { DALVIK, isAndroidCode } from "./jadx";
 import { cacheRoot, OS } from "../lib/platform";
 import { binaryInfoOf, type Slice } from "./binaryInfo";
+import { fileDigest } from "./digest";
 import { runSync } from "../lib/process";
 
 export type TargetKind = "binary" | "app" | "gpu" | "model";
@@ -96,7 +96,7 @@ function kindOf(name: string, isApp: boolean): TargetKind {
 
 /** Copies one architecture out of a universal binary, the way `lipo -thin` does, on any OS. */
 function thinSlice(executable: string, slice: Slice): string {
-  const digest = createHash("sha256").update(readFileSync(executable)).digest("hex").slice(0, 16);
+  const digest = fileDigest(executable).slice(0, 16);
   const dir = join(SLICE_DIR, digest);
   const thin = join(dir, `${basename(executable)}-${slice.arch}`);
   if (existsSync(thin)) return thin;

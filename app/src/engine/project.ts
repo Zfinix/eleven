@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { z } from "zod";
 
+import { fileDigest } from "./digest";
 import { type Author, diffProjects, EDIT, type Edit, record } from "./edits";
 import { listOf, readOr, textMap } from "../lib/schema";
 import { supportPath } from "../lib/support";
@@ -23,17 +23,9 @@ export type ProjectEntry = {
   readonly openedAt: number;
 };
 
-const ids = new Map<string, string>();
-
 /** A project is keyed by the SHA-256 of the binary REA reads, hashed once per file version. */
 export function projectId(target: Target): string {
-  const { size, mtimeMs } = statSync(target.path);
-  const key = `${target.path}:${size}:${mtimeMs}`;
-  const known = ids.get(key);
-  if (known) return known;
-  const id = createHash("sha256").update(readFileSync(target.path)).digest("hex");
-  ids.set(key, id);
-  return id;
+  return fileDigest(target.path);
 }
 
 const KIND: z.ZodType<TargetKind> = z.enum(["binary", "app", "gpu", "model"]);
@@ -96,7 +88,7 @@ export function forgetProject(id: string): void {
 
 /** Takes a project off the list and deletes its saved work. The app or binary it was made from is never touched. */
 export function deleteProject(id: string): void {
-  unsaved.delete(id);
+  forgetHeld(id);
   rmSync(file(id), { force: true });
   forgetProject(id);
 }
@@ -125,13 +117,15 @@ export type Project = {
   readonly ctypes: ReadonlyMap<string, string>;
   /** Which C type the bytes at an address are, keyed by address. */
   readonly ctypeAt: ReadonlyMap<string, string>;
+  /** C prototypes set on functions, keyed by the function's entry address. */
+  readonly signatures: ReadonlyMap<string, string>;
   /** Free-form pages of findings, keyed by page name; the workbench shows the one called "notebook". */
   readonly pages: ReadonlyMap<string, string>;
   /** Every change made to the values above, oldest first, including agent suggestions waiting for review. */
   readonly edits: readonly Edit[];
 };
 
-export const EMPTY_PROJECT: Project = { names: new Map(), bookmarks: [], notes: new Map(), patches: [], comments: new Map(), colors: new Map(), groups: [], types: new Map(), formats: new Map(), breakpoints: new Map(), ctypes: new Map(), ctypeAt: new Map(), pages: new Map(), edits: [] };
+export const EMPTY_PROJECT: Project = { names: new Map(), bookmarks: [], notes: new Map(), patches: [], comments: new Map(), colors: new Map(), groups: [], types: new Map(), formats: new Map(), breakpoints: new Map(), ctypes: new Map(), ctypeAt: new Map(), signatures: new Map(), pages: new Map(), edits: [] };
 
 function file(id: string): string {
   return join(PROJECTS, `${id}.json`);
@@ -150,16 +144,36 @@ const PROJECT: z.ZodType<Project> = z.object({
   breakpoints: textMap,
   ctypes: textMap,
   ctypeAt: textMap,
+  signatures: textMap,
   pages: textMap,
   edits: listOf(EDIT),
 });
 
-/** Changes held in memory while autosave is off, written by `saveProjects` or when Eleven quits. */
-const unsaved = new Map<string, Project>();
+/** Each project as last read or changed, with the stamp its file had then, so a file changed elsewhere is read again. */
+const held = new Map<string, { readonly project: Project; readonly stamp: string | null }>();
 
-export function loadProject(id: string): Project {
-  const held = unsaved.get(id);
-  if (held) return held;
+/** Changes made with autosave on, written together shortly after the last one so a burst of edits is one write. */
+const due = new Set<string>();
+
+/** Changes held while autosave is off, written by `saveProjects` or when Eleven quits. */
+const unsaved = new Set<string>();
+
+const SAVE_DELAY_MS = 200;
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+process.once("exit", saveProjects);
+
+function stamp(id: string): string | null {
+  try {
+    const { size, mtimeMs } = statSync(file(id));
+    return `${size}:${mtimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+function readProject(id: string): Project {
   try {
     return readOr(PROJECT, JSON.parse(readFileSync(file(id), "utf8")), EMPTY_PROJECT);
   } catch {
@@ -167,11 +181,27 @@ export function loadProject(id: string): Project {
   }
 }
 
+export function loadProject(id: string): Project {
+  const known = held.get(id);
+  if (known && (due.has(id) || unsaved.has(id) || known.stamp === stamp(id))) return known.project;
+  const project = readProject(id);
+  held.set(id, { project, stamp: stamp(id) });
+  return project;
+}
+
+function forgetHeld(id: string): void {
+  held.delete(id);
+  due.delete(id);
+  unsaved.delete(id);
+}
+
 export function saveProject(id: string, project: Project): void {
+  due.delete(id);
   unsaved.delete(id);
   mkdirSync(PROJECTS, { recursive: true });
-  const json = { names: Object.fromEntries(project.names), bookmarks: project.bookmarks, notes: Object.fromEntries(project.notes), patches: project.patches, comments: Object.fromEntries(project.comments), colors: Object.fromEntries(project.colors), groups: project.groups, types: Object.fromEntries(project.types), formats: Object.fromEntries(project.formats), breakpoints: Object.fromEntries(project.breakpoints), ctypes: Object.fromEntries(project.ctypes), ctypeAt: Object.fromEntries(project.ctypeAt), pages: Object.fromEntries(project.pages), edits: project.edits };
+  const json = { names: Object.fromEntries(project.names), bookmarks: project.bookmarks, notes: Object.fromEntries(project.notes), patches: project.patches, comments: Object.fromEntries(project.comments), colors: Object.fromEntries(project.colors), groups: project.groups, types: Object.fromEntries(project.types), formats: Object.fromEntries(project.formats), breakpoints: Object.fromEntries(project.breakpoints), ctypes: Object.fromEntries(project.ctypes), ctypeAt: Object.fromEntries(project.ctypeAt), signatures: Object.fromEntries(project.signatures), pages: Object.fromEntries(project.pages), edits: project.edits };
   writeFileSync(file(id), `${JSON.stringify(json, null, 2)}\n`);
+  held.set(id, { project, stamp: stamp(id) });
 }
 
 /** The project's saved JSON as written to disk, for packing into a `.eleven` file. */
@@ -186,7 +216,7 @@ export function projectJson(id: string): string {
 
 /** Replaces a project's saved work with JSON unpacked from a `.eleven` file, and tells open views. */
 export function restoreProjectJson(id: string, json: string): void {
-  unsaved.delete(id);
+  forgetHeld(id);
   mkdirSync(PROJECTS, { recursive: true });
   writeFileSync(file(id), json);
   for (const listener of listeners) listener(id);
@@ -202,15 +232,24 @@ export function updateProject(id: string, change: (project: Project) => Project,
   const changed = change(before);
   const next = by ? { ...changed, edits: record(changed.edits, diffProjects(before, changed), by, undefined, evidence) } : changed;
   if (next.edits === before.edits && diffProjects(before, next).length === 0) return before;
-  if (currentSettings().autosave) saveProject(id, next);
-  else holdUnsaved(id, next);
+  held.set(id, { project: next, stamp: held.get(id)?.stamp ?? null });
+  if (currentSettings().autosave) saveSoon(id);
+  else unsaved.add(id);
   for (const listener of listeners) listener(id);
   return next;
 }
 
-function holdUnsaved(id: string, project: Project): void {
-  if (unsaved.size === 0) process.once("exit", saveProjects);
-  unsaved.set(id, project);
+function saveSoon(id: string): void {
+  due.add(id);
+  saveTimer ??= setTimeout(saveDue, SAVE_DELAY_MS);
+}
+
+function saveDue(): void {
+  saveTimer = null;
+  for (const id of [...due]) {
+    const known = held.get(id);
+    if (known) saveProject(id, known.project);
+  }
 }
 
 /** Whether a project has changes not yet written to disk. */
@@ -218,9 +257,14 @@ export function hasUnsaved(id: string): boolean {
   return unsaved.has(id);
 }
 
-/** Writes every held change to disk: the explicit save when autosave is off. */
+/** Writes every held change to disk now: the explicit save when autosave is off, and before quitting. */
 export function saveProjects(): void {
-  for (const [id, project] of [...unsaved]) saveProject(id, project);
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  for (const id of [...due, ...unsaved]) {
+    const known = held.get(id);
+    if (known) saveProject(id, known.project);
+  }
 }
 
 export function onProjectChange(listener: Listener): () => void {

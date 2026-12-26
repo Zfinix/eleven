@@ -1,13 +1,12 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 import { readCachedText } from "../agents/launch";
 import { errorMessage, isRecord, recordField, stringField } from "../lib/guards";
-import { tie } from "../lib/reaper";
-import { SerialQueue } from "../lib/serial";
+import { FROM_SOURCE } from "../lib/platform";
+import { type Lane } from "../lib/serial";
 import { cacheDir } from "../settings/actions";
 import { currentSettings, pathSetting, type Settings } from "../settings/store";
 import { hasObjcMessages } from "./binaryInfo";
@@ -15,6 +14,7 @@ import { idaRegistration } from "./ida";
 import { nodeCommand } from "./toolchain";
 import { activeProvider } from "../analysis/engines";
 import type { CodeType } from "./codeTypes";
+import { FROM_THREAD, type ReaConfig, type ToThread } from "./reaThreadWire";
 
 
 const TIME_LIMITS: Readonly<Record<Settings["ghidraTimeout"], number>> = { "30 minutes": 30 * 60_000, "2 hours": 2 * 3_600_000, "6 hours": 6 * 3_600_000, "12 hours": 12 * 3_600_000 };
@@ -126,29 +126,6 @@ export function reaTransport(objc = false): StdioClientTransport {
   return new StdioClientTransport({ command, args: [...args], env: plainEnv(objc), stderr: "ignore" });
 }
 
-/** REA's code, the step that failed and the engine's own diagnostics, so a failure says more than its summary. */
-function errorFacts(code: string, details: Record<string, unknown> | undefined): string {
-  const operation = stringField(details, "operation");
-  const diagnostics = details?.diagnostics;
-  return [code && `code ${code}`, operation && `during ${operation}`, diagnostics !== undefined && JSON.stringify(diagnostics)].filter(Boolean).join(", ");
-}
-
-function toolError(content: unknown): Error {
-  const text = Array.isArray(content) ? content.map((block) => stringField(block, "text") ?? "").join("") : "";
-  try {
-    const parsed: unknown = JSON.parse(text);
-    const error = recordField(parsed, "error");
-    const details = error?.details;
-    const issue = isRecord(details) && Array.isArray(details.issues) ? stringField(details.issues[0], "message") : undefined;
-    const code = stringField(error, "code") ?? "";
-    const message = issue ?? stringField(error, "message") ?? text;
-    const facts = issue ? "" : errorFacts(code, isRecord(details) ? details : undefined);
-    return new ReaError(facts ? `${message}\n${facts}` : message, code);
-  } catch {
-    return new Error(text || "REA couldn't do that.");
-  }
-}
-
 function parseOpened(path: string, reply: unknown): Opened {
   const result = recordField(reply, "result");
   const sha256 = stringField(result, "sha256");
@@ -164,47 +141,127 @@ function cacheFile(target: Opened, procedure: string, view: CodeView): string {
 /** Eleven's own REA session for the code canvas, separate from the agent's. */
 type Session = { readonly path: string; readonly provider: string; readonly opened: Promise<Opened> };
 
-class Rea {
-  private client: Client | null = null;
-  /** Whether the next REA should skip Ghidra's Objective-C analyzer, and whether the running one does: REA reads it only at start. */
-  private objc = false;
-  private clientObjc = false;
-  /** Shared by every caller, so concurrent requests on one file import it once instead of once each. */
-  private session: Session | null = null;
-  private readonly queue = new SerialQueue();
-  private readonly replays = new Map<string, () => readonly (readonly [string, CodeType])[]>();
-  private readonly cReplays = new Map<string, () => SavedCTypes>();
+/** How the REA thread starts REA, worked out here because Settings live in the window. `families` scopes an agent's tool list. */
+function threadConfig(objc: boolean, families: string | null): ReaConfig {
+  const { command, args } = reaLaunch();
+  const scoped = families ? { REA_MCP_TOOL_FAMILIES: families, REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" } : {};
+  return { command, args: [...args], env: { ...plainEnv(objc), ...scoped }, timeout: reaCallOptions().timeout };
+}
 
-  private async connect(): Promise<Client> {
-    if (this.client && this.clientObjc === this.objc) return this.client;
-    if (this.client) {
-      const old = this.client;
-      this.client = null;
-      await old.close();
-    }
-    const objc = this.objc;
-    const client = new Client({ name: "eleven", version: "0.1.0" });
-    const transport = reaTransport(objc);
-    await client.connect(transport);
-    const untie = tie(transport.pid ?? undefined);
-    process.once("exit", () => void transport.close());
-    client.onclose = () => {
-      untie();
-      if (this.client !== client) return;
-      this.client = null;
-      this.session = null;
-    };
-    this.client = client;
-    this.clientObjc = objc;
-    return client;
+type Waiting = { readonly resolve: (json: string) => void; readonly reject: (err: Error) => void };
+
+type ThreadEvents = { readonly closed: () => void; readonly agentTarget: (tool: string, path: string | null) => void };
+
+/**
+ * REA's process, its call queue and the agents' socket live on a worker thread, so agent traffic and big replies never hold up drawing.
+ * The worker is never stopped: a Bun thread that exits can crash the app (see the wqthread crash notes).
+ */
+class ReaThread {
+  private worker: Worker | null = null;
+  private readonly waiting = new Map<number, Waiting>();
+  private nextId = 1;
+
+  constructor(private readonly events: ThreadEvents) {}
+
+  /** A tool call's structured result, as JSON. */
+  call(name: string, args: Record<string, unknown>, lane: Lane, objc: boolean): Promise<string> {
+    const id = this.nextId++;
+    const done = new Promise<string>((resolve, reject) => this.waiting.set(id, { resolve, reject }));
+    this.post({ type: "call", id, name, args, lane, objc });
+    this.hold();
+    return done;
   }
 
-  private call(name: string, args: Record<string, unknown>): Promise<unknown> {
-    return this.queue.run(async () => {
-      const result = await (await this.connect()).callTool({ name, arguments: args }, undefined, { ...reaCallOptions(), onprogress: ({ message }) => reportStep(message) });
-      if (result.isError) throw toolError(result.content);
-      return result.structuredContent ?? {};
-    });
+  share(path: string, pipe: boolean): void {
+    this.post({ type: "share", path, pipe });
+  }
+
+  private post(message: ToThread): void {
+    this.start().postMessage(message);
+  }
+
+  private start(): Worker {
+    if (this.worker) return this.worker;
+    const worker = new Worker(FROM_SOURCE ? join(import.meta.dir, "reaThread.ts") : "./engine/reaThread.ts", { ref: false });
+    worker.addEventListener("message", (event) => this.receive(event.data));
+    worker.addEventListener("error", (event) => this.failAll(new Error(`REA's thread stopped: ${event.message}`)));
+    this.worker = worker;
+    return worker;
+  }
+
+  private failAll(err: Error): void {
+    for (const waiting of this.waiting.values()) waiting.reject(err);
+    this.waiting.clear();
+    this.hold();
+  }
+
+  private settle(id: number): Waiting | undefined {
+    const waiting = this.waiting.get(id);
+    this.waiting.delete(id);
+    this.hold();
+    return waiting;
+  }
+
+  /** Keeps the process alive while a call is waiting, as REA's pipe did. Bun has ref/unref but the DOM Worker type leaves them out. */
+  private hold(): void {
+    const toggle: unknown = this.worker ? Reflect.get(this.worker, this.waiting.size > 0 ? "ref" : "unref") : null;
+    if (typeof toggle === "function") Reflect.apply(toggle, this.worker, []);
+  }
+
+  private receive(data: unknown): void {
+    const parsed = FROM_THREAD.safeParse(data);
+    if (!parsed.success) return;
+    const message = parsed.data;
+    switch (message.type) {
+      case "done":
+        this.settle(message.id)?.resolve(message.json);
+        return;
+      case "failed":
+        this.settle(message.id)?.reject(message.code === null ? new Error(message.message) : new ReaError(message.message, message.code));
+        return;
+      case "step":
+        reportStep(message.message);
+        return;
+      case "closed":
+        this.events.closed();
+        return;
+      case "agent-target":
+        this.events.agentTarget(message.tool, message.path);
+        return;
+      case "need-config":
+        this.post({ type: "config", id: message.id, config: threadConfig(message.objc, message.families) });
+        return;
+    }
+  }
+}
+
+const TARGET_CHANGES: ReadonlySet<string> = new Set(["open_binary", "close_binary", "set_current_document"]);
+
+class Rea {
+  /** Whether REA should skip Ghidra's Objective-C analyzer; the thread restarts REA when this changes. */
+  private objc = false;
+  /** Shared by every caller, so concurrent requests on one file import it once instead of once each. */
+  private session: Session | null = null;
+  private readonly thread = new ReaThread({
+    closed: () => {
+      this.session = null;
+    },
+    agentTarget: (tool, path) => {
+      if (this.movedBy(tool, path)) this.session = null;
+    },
+  });
+  private readonly replays = new Map<string, () => readonly (readonly [string, CodeType])[]>();
+  private readonly cReplays = new Map<string, () => SavedCTypes>();
+  private readonly signatureReplays = new Map<string, () => readonly (readonly [string, string])[]>();
+
+  private async call(name: string, args: Record<string, unknown>, lane: Lane = "now"): Promise<unknown> {
+    const reply: unknown = JSON.parse(await this.thread.call(name, args, lane, this.objc));
+    return reply;
+  }
+
+  /** Lets agents' REA proxies reach this REA over a socket at `path`; the REA thread serves it. */
+  share(path: string, pipe: boolean): void {
+    this.thread.share(path, pipe);
   }
 
   /** Opens the file unless it is already open, or being opened, with the chosen engine. */
@@ -245,6 +302,7 @@ class Rea {
     const saved = this.cReplays.get(path)?.();
     for (const declaration of saved?.declarations ?? []) await this.call("define_c_type", { declaration }).catch(() => undefined);
     for (const [address, declaration] of saved?.placements ?? []) await this.call("define_c_type", { declaration, address }).catch(() => undefined);
+    for (const [procedure, signature] of this.signatureReplays.get(path)?.() ?? []) await this.call("annotate_native_function", { procedure, signature }).catch(() => undefined);
     return opened;
   }
 
@@ -256,6 +314,23 @@ class Rea {
   /** The C types to add again each time Ghidra opens the file, and where to place them. */
   replayCTypesOn(path: string, saved: () => SavedCTypes): void {
     this.cReplays.set(path, saved);
+  }
+
+  /** The function signatures to set again each time Ghidra opens the file, after the C types they may use. */
+  replaySignaturesOn(path: string, saved: () => readonly (readonly [string, string])[]): void {
+    this.signatureReplays.set(path, saved);
+  }
+
+  /** Gives the function at `procedure` a C prototype, or Ghidra's own back when `signature` is null, by reopening the file without it. */
+  async setSignature(path: string, procedure: string, signature: string | null): Promise<void> {
+    await this.ensureOpen(path);
+    if (signature) {
+      await this.call("annotate_native_function", { procedure, signature });
+      return;
+    }
+    await this.call("close_binary", {}).catch(() => undefined);
+    this.session = null;
+    await this.ensureOpen(path);
   }
 
   /** Adds a C declaration to the program's types, and reads the bytes at `address` as it when one is given. */
@@ -275,14 +350,20 @@ class Rea {
     await this.call("set_code_type", { address, type: "code" });
   }
 
+  /** Whether an agent's call left REA on another file than the one Eleven opened. */
+  private movedBy(tool: string, path: string | null): boolean {
+    if (!TARGET_CHANGES.has(tool)) return false;
+    return tool !== "open_binary" || path === null || path !== this.session?.path;
+  }
+
   private async ensureOpen(path: string): Promise<void> {
     await this.open(path);
   }
 
-  /** Any REA tool on a given file, returning its normalized result. */
-  async tool(path: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+  /** Any REA tool on a given file, returning its normalized result. Work nobody is watching goes in the `later` lane. */
+  async tool(path: string, name: string, args: Record<string, unknown>, lane: Lane = "now"): Promise<unknown> {
     await this.ensureOpen(path);
-    const reply = await this.call(name, args);
+    const reply = await this.call(name, args, lane);
     return isRecord(reply) ? reply.normalized_result : undefined;
   }
 

@@ -7,7 +7,8 @@ import { ANALYZE_HEADLESS, exe, jdkLocations, OS } from "../lib/platform";
 import { supportPath } from "../lib/support";
 import { currentSettings, type Settings } from "../settings/store";
 import { runSync } from "../lib/process";
-import { newestFirst } from "../lib/version";
+import { isOlder, newestFirst } from "../lib/version";
+import { isRecord } from "../lib/guards";
 
 const HOME = homedir();
 
@@ -48,6 +49,25 @@ function readMatch(file: string, pattern: RegExp): string | null {
 /** Ghidra's version from its application.properties, else from its folder name (ghidra_12.1.4_PUBLIC). */
 export function ghidraVersion(home: string): string | null {
   return readMatch(join(home, "Ghidra", "application.properties"), /application\.version=(\S+)/) ?? basename(home);
+}
+
+/** The oldest Ghidra REA 7 runs. */
+export const MIN_GHIDRA = "12.2";
+
+export function ghidraTooOld(home: string): boolean {
+  return isOlder(ghidraVersion(home), MIN_GHIDRA);
+}
+
+/** The oldest JDK Ghidra 12.2 runs on. */
+export const MIN_JAVA = 25;
+
+export function jdkTooOld(home: string): boolean {
+  return isOlder(jdkVersion(home), String(MIN_JAVA));
+}
+
+/** An inherited JAVA_HOME or GHIDRA_INSTALL_DIR only when it is new enough for REA, so an old one set for other tools doesn't block a newer one. */
+function usable(path: string | undefined, tooOld: (home: string) => boolean): string | undefined {
+  return path && !tooOld(path) ? path : undefined;
 }
 
 /** A JDK's version from its release file. Folder names mislead: java-17-openjdk-amd64 ends in 64. */
@@ -122,7 +142,7 @@ export function nodeCommand(): string {
   return BUNDLED_NODE || process.env.ELEVEN_NODE || "node";
 }
 
-const MIN_REA_MAJOR = 6;
+const MIN_REA_MAJOR = 7;
 
 const REA_CHECKOUTS = [
   join(dirname(process.execPath), "..", "Resources", "rea", "scripts", "rea.mjs"),
@@ -138,9 +158,20 @@ function reaMajor(command: string, args: readonly string[]): number {
   }
 }
 
+/** A checkout's version comes from its package.json, since asking `rea --version` starts Node on every launch. */
+function checkoutMajor(script: string): number {
+  try {
+    const manifest: unknown = JSON.parse(readFileSync(join(dirname(script), "..", "package.json"), "utf8"));
+    const version = isRecord(manifest) && typeof manifest.version === "string" ? manifest.version : "";
+    return Number(version.split(".")[0]) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** REA 6+ runs Ghidra on Apple Silicon; older `rea` builds on PATH refuse it, so a fork checkout wins over them. */
 function findRea(): string | null {
-  const checkout = REA_CHECKOUTS.find((path) => existsSync(path) && reaMajor(nodeCommand(), [path]) >= MIN_REA_MAJOR);
+  const checkout = REA_CHECKOUTS.find((path) => existsSync(path) && checkoutMajor(path) >= MIN_REA_MAJOR);
   if (checkout) return checkout;
   return reaMajor("rea", []) >= MIN_REA_MAJOR ? "rea" : null;
 }
@@ -179,8 +210,8 @@ function skippedAnalyzers(settings: Settings): string | null {
 /** Fills in GHIDRA_INSTALL_DIR, JAVA_HOME and ELEVEN_REA from the usual spots, so a Finder launch can still reach Ghidra. */
 export function adoptToolchain(): void {
   const settings = currentSettings();
-  const ghidra = settings.ghidraDir || INHERITED.GHIDRA_INSTALL_DIR || findGhidra();
-  const jdk = settings.javaHome || INHERITED.JAVA_HOME || findJdk();
+  const ghidra = settings.ghidraDir || usable(INHERITED.GHIDRA_INSTALL_DIR, ghidraTooOld) || findGhidra();
+  const jdk = settings.javaHome || usable(INHERITED.JAVA_HOME, jdkTooOld) || findJdk();
   setEnv("GHIDRA_INSTALL_DIR", ghidra);
   setEnv("JAVA_HOME", jdk);
   const zone = localZone();

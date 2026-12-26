@@ -32,7 +32,7 @@ type Answer = (choiceId: string | null) => void;
 
 const STDERR_TAIL = 2000;
 const EXIT_GRACE_MS = 400;
-const PASS_THROUGH_ENV = ["GHIDRA_INSTALL_DIR", "JAVA_HOME", "PATH", "HOME", "ELEVEN_REA", "ELEVEN_NODE", "ELEVEN_SUPPORT", "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT"] as const;
+const PASS_THROUGH_ENV = ["ELEVEN_REA_SHARE", "GHIDRA_INSTALL_DIR", "JAVA_HOME", "PATH", "HOME", "ELEVEN_REA", "ELEVEN_NODE", "ELEVEN_SUPPORT", "SystemRoot", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT"] as const;
 
 /** Eleven itself, started with `flag` to serve one of its MCP servers. */
 function selfServer(name: string, flag: string, env: acp.EnvVariable[]): acp.McpServer {
@@ -44,6 +44,12 @@ function selfServer(name: string, flag: string, env: acp.EnvVariable[]): acp.Mcp
 const NATIVE_FAMILIES = ["direct", "enhanced", "native", "artifact", "session", "application", "frida"] as const;
 const ANDROID_FAMILIES = [...NATIVE_FAMILIES, "android", "apktool", "adb", "jeb", "flutter"] as const;
 const ELECTRON_FAMILIES = [...NATIVE_FAMILIES, "electron", "browser", "javascript-runtime"] as const;
+const WINDOWS_FAMILIES = [...NATIVE_FAMILIES, "managed"] as const;
+const FIRMWARE_FAMILIES = [...NATIVE_FAMILIES, "firmware", "uefi"] as const;
+
+/** Windows programs may be .NET, whose resources, BAML and embedded schemas REA reads with its managed tools. */
+const WINDOWS_PROGRAM = /\.(exe|dll)$/i;
+const FIRMWARE_IMAGE = /\.(bin|img|rom|fd|cap|efi|fw|mbn|uf2|hex|dtb|dtbo)$/i;
 
 /** The Mach-O executable of an Electron app sits beside this framework. */
 function isElectronApp(file: string): boolean {
@@ -55,6 +61,8 @@ export function reaToolFamilies(file: string | null): string {
   if (file === null) return [...NATIVE_FAMILIES, "android", "apktool", "electron", "browser"].join(",");
   if (isAndroidCode(file)) return ANDROID_FAMILIES.join(",");
   if (isElectronApp(file)) return ELECTRON_FAMILIES.join(",");
+  if (WINDOWS_PROGRAM.test(file)) return WINDOWS_FAMILIES.join(",");
+  if (FIRMWARE_IMAGE.test(file)) return FIRMWARE_FAMILIES.join(",");
   return NATIVE_FAMILIES.join(",");
 }
 

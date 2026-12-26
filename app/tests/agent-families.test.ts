@@ -45,3 +45,12 @@ test("a chat with no file yet keeps the families any first file could need", () 
   expect(families).toContain("electron");
   expect(families).not.toContain("adb");
 });
+
+test("a Windows program adds the .NET readers and a firmware image the firmware ones", () => {
+  expect(reaToolFamilies("/tmp/Setup.exe").split(",")).toContain("managed");
+  expect(reaToolFamilies("/tmp/Plugin.dll").split(",")).not.toContain("firmware");
+  const firmware = reaToolFamilies("/tmp/bios.rom").split(",");
+  expect(firmware).toContain("firmware");
+  expect(firmware).toContain("uefi");
+  expect(firmware).not.toContain("managed");
+});

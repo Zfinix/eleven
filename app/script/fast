@@ -9,7 +9,7 @@ out="$app_dir/build/fast"
 res="$out/Resources"
 
 mkdir -p "$out/bin" "$res"
-(cd "$app_dir" && bun build --compile --minify --bytecode --format=esm --define process.env.NODE_ENV='"production"' src/bundled.ts --outfile "$out/bin/eleven" > /dev/null)
+(cd "$app_dir" && bun build --compile --minify --bytecode --format=esm --define process.env.NODE_ENV='"production"' src/bundled.ts src/engine/reaThread.ts --outfile "$out/bin/eleven" > /dev/null)
 
 for dir in assets skills locales vendor; do ln -sfn "$app_dir/$dir" "$res/$dir"; done
 ln -sf "$(ls "$app_dir"/node_modules/@gpuix/native-*/gpuix-native.*.node | head -1)" "$res/gpuix-native.node"

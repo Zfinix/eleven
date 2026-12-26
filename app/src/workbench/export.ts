@@ -141,7 +141,7 @@ export async function exportAllPseudocode(program: Program): Promise<string> {
   let indexPath: string | null = null;
   let resume = false;
   do {
-    const manifest = await rea.tool(program.path, "decompile_all", { output_directory: dir, limit: DECOMPILE_BATCH, resume });
+    const manifest = await rea.tool(program.path, "decompile_all", { output_directory: dir, limit: DECOMPILE_BATCH, resume }, "later");
     indexPath = stringField(manifest, "index_path") ?? indexPath;
     resume = true;
     if (remaining(manifest) === 0) break;

@@ -23,6 +23,7 @@ const KIND: Readonly<Record<EditField, { readonly label: PlainId; readonly done:
   breakpoints: { label: "workbench.suggestion.breakpoint", done: "workbench.suggestion.breakpointAdded", icon: "play" },
   ctypes: { label: "workbench.suggestion.ctype", done: "workbench.suggestion.ctyped", icon: "tag" },
   ctypeAt: { label: "workbench.suggestion.ctypeAt", done: "workbench.suggestion.ctypedAt", icon: "tag" },
+  signatures: { label: "workbench.suggestion.signature", done: "workbench.suggestion.signed", icon: "tag" },
   pages: { label: "workbench.suggestion.notebook", done: "workbench.suggestion.notebookWritten", icon: "note" },
 };
 

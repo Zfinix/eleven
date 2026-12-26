@@ -1,5 +1,6 @@
 import type { ApkFiles } from "../engine/apk";
 import type { CodeType } from "../engine/codeTypes";
+import type { InstructionPage, InstructionQuery } from "../engine/instructions";
 import type { ModelPage } from "../gpu/types";
 import type { Tool } from "./dockOrder";
 import type { Dossier } from "../engine/dossier";
@@ -25,6 +26,7 @@ export type Tab =
   | { readonly kind: "diff"; readonly id: string; readonly preview: boolean }
   | { readonly kind: "debug"; readonly id: string; readonly preview: boolean }
   | { readonly kind: "path"; readonly id: string; readonly from: string; readonly to: string; readonly preview: boolean }
+  | { readonly kind: "instructions"; readonly id: string; readonly query: string; readonly preview: boolean }
   | { readonly kind: "second"; readonly id: string; readonly addr: string; readonly preview: boolean }
   | { readonly kind: "ctypes"; readonly id: string; readonly at: string | null; readonly preview: boolean }
   | { readonly kind: "crash"; readonly id: string; readonly file: string; readonly preview: boolean }
@@ -46,6 +48,7 @@ export type TabTarget =
   | { readonly kind: "diff" }
   | { readonly kind: "debug" }
   | { readonly kind: "path"; readonly from: string; readonly to: string }
+  | { readonly kind: "instructions"; readonly query: string }
   | { readonly kind: "second"; readonly addr: string }
   | { readonly kind: "ctypes"; readonly at: string | null }
   | { readonly kind: "crash"; readonly file: string }
@@ -112,6 +115,10 @@ export type Program = {
   readonly codeUsing?: (addr: string) => Promise<readonly string[]>;
   /** Adds a C declaration to the engine's types and reads `at` as it when given; only engines that take C types have it. */
   readonly defineCType?: (declaration: string, at: string | null) => Promise<void>;
+  /** Gives a function a C prototype, or the engine's own back with null; only engines that take signatures have it. */
+  readonly setSignature?: (addr: string, signature: string | null) => Promise<void>;
+  /** Analyzed instructions matching a mnemonic, operand text or immediate value, a page at a time; Ghidra only. */
+  readonly searchInstructions?: (query: InstructionQuery, cursor: string | null) => Promise<InstructionPage>;
   /** The chain of direct calls from one function to another, for engines with their own search; others walk `refs`. */
   readonly callPath?: (from: string, to: string) => Promise<CallPath>;
 };
