@@ -222,6 +222,52 @@ function input(c: Ctx, key: "customAgent" | "customToolServer", title: string, d
   };
 }
 
+type LinkListKey = "skillRepoLinks" | "skillStarredLinks";
+
+function githubLink(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === "github.com";
+  } catch {
+    return false;
+  }
+}
+
+/** "owner/repo" out of a github.com URL, or the URL itself when it has no pair to show. */
+function linkTitle(url: string): string {
+  const parts = url.split("/").filter((part) => part !== "");
+  const tail = parts.slice(-2);
+  return tail.length === 2 ? `${tail[0]}/${tail[1]}` : url;
+}
+
+/** One paste-a-link row plus a row per saved link (Open, Remove). Saved links ride along with every skill playbook. */
+function linkRows(c: Ctx, key: LinkListKey, draftKey: string, title: string, desc: string, placeholder: string, added: string): readonly SettingRowModel[] {
+  const links = c.settings[key];
+  const draft = c.drafts[draftKey] ?? "";
+  const add = (): void => {
+    const url = draft.trim();
+    if (!githubLink(url)) {
+      c.toast(t("settings.links.badLink"));
+      return;
+    }
+    if (links.includes(url)) {
+      c.toast(t("settings.links.already"));
+      return;
+    }
+    c.update(patchOf(key, [...links, url]));
+    c.setDraft(draftKey, "");
+    c.toast(added);
+  };
+  const remove = (url: string): void => {
+    c.update(patchOf(key, links.filter((link) => link !== url)));
+    c.toast(t("settings.removedIt"));
+  };
+  return [
+    { title, desc, keywords: "github link repo starred collection reference", control: { kind: "input", value: draft, placeholder, set: (value) => c.setDraft(draftKey, value) }, buttons: [btn(t("settings.add"), add, "primary")] },
+    ...links.map((url) => info(linkTitle(url), url, { mono: true, buttons: [btn(t("settings.open"), () => openLink(url)), btn(t("settings.remove"), () => remove(url))] })),
+  ];
+}
+
 type EngineRowId = "rizin" | "radare2" | "ghidra" | "hopper" | "ida" | "binaryninja";
 
 /** Paid engines Eleven only reads through: removing them is the user's business, and IDA's path may be their own registration file. */
@@ -448,6 +494,10 @@ export function buildPages(c: Ctx): Readonly<Record<Page, readonly GroupModel[]>
         path("skillsDir", t("settings.skillsDir"), skillsFolder, true),
         info(t("settings.newSkill"), t("settings.newSkill.desc"), { buttons: [btn(t("settings.newSkill.button"), () => newSkill(c, skillsFolder), "primary")] }),
         tg("skillsInComposer", t("settings.skillsInComposer"), t("settings.skillsInComposer.desc")),
+      ] },
+      { label: t("settings.group.links"), foot: t("settings.links.foot"), rows: [
+        ...linkRows(c, "skillRepoLinks", "skillRepoLink", t("settings.skillRepos"), t("settings.skillRepos.desc"), t("settings.skillRepos.placeholder"), t("settings.skillRepos.added")),
+        ...linkRows(c, "skillStarredLinks", "skillStarredLink", t("settings.skillStarred"), t("settings.skillStarred.desc"), t("settings.skillStarred.placeholder"), t("settings.skillStarred.added")),
       ] },
     ],
     engines: [

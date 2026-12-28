@@ -13,6 +13,7 @@ Skills are reverse-engineering playbooks. Type `/` in the composer or open the â
 | `trace-feature` | Trace a feature | Follows a feature from the button you press to the code that does the work |
 | `network-map` | Map the network code | Lists what the app talks to and the code that does it |
 | `decompile` | Clean up pseudocode | Rewrites a function into readable C with types and names |
+| `leanrea-zword` | Leanrea-zword | Fast plain-CLI recon by file type first, then zword strings, xrefs, decompile and emulation where available, with seen/inferred/unknown evidence |
 | `shader-check` | Check a shader | Reads the app's Metal shaders and GPU recordings and points out what makes them slow |
 
 The source of each one is in [app/skills/](../app/skills/). Turn any of them off under **Settings > Skills**.
