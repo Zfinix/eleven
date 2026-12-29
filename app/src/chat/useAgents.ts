@@ -43,10 +43,15 @@ export function useAgents(): Agents {
     void load();
   }, []);
 
-  const { customAgent, keepOnThisMac } = useSettings().settings;
+  const { settings, update } = useSettings();
+  const { customAgent, keepOnThisMac } = settings;
   const custom = customAgentEntry(customAgent);
   const every = custom ? [custom, ...list] : list;
   const local = every.filter((agent) => LOCAL_MODEL_AGENTS.has(agent.id));
   const all = keepOnThisMac && local.length > 0 ? local : every;
-  return { list: all, icons, installed, selected: pick(all, selectedId), select: setSelectedId };
+  const pickAndRemember = (id: string): void => {
+    setSelectedId(id);
+    if (id !== settings.defaultAgent) update({ defaultAgent: id });
+  };
+  return { list: all, icons, installed, selected: pick(all, selectedId), select: pickAndRemember };
 }
